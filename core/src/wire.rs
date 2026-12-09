@@ -46,7 +46,8 @@ const WELCOME_DOMAIN: &str = "topdrawer/v1/welcome";
 /// What a joining device is given to start from.
 #[derive(Serialize, Deserialize)]
 struct Welcome {
-    /// Every op the member holds.
+    /// Everything the member holds: a snapshot of what it has folded away,
+    /// and the ops it still has one by one.
     bundle: Bundle,
     /// Where each member's key chain has got to, the sender's own included.
     chains: BTreeMap<ReplicaId, Chain>,
@@ -339,7 +340,12 @@ impl Replica {
         let mut chains = self.receiving.clone();
         chains.insert(self.me, self.sending.clone().expect("set above"));
         let header = welcome_header(&self.space, self.me, invite.replica);
-        let body = to_cbor(&Welcome { bundle: self.everything(now), chains });
+        let mut bundle = self.bundle(Some(&BTreeSet::new()), now);
+        bundle.snapshot = Some(self.snapshot());
+        let body = to_cbor(&Welcome { bundle, chains });
+        // The newcomer starts with all of this, so none of it need be sent again.
+        let have = self.have();
+        self.known.entry(invite.replica).or_default().vector.merge(&have);
         let sig = crypto::sign(&self.sign, WELCOME_DOMAIN, &[&header, &body]);
         let mut plain = Vec::with_capacity(64 + body.len() / 2);
         plain.extend_from_slice(&sig);
@@ -387,7 +393,7 @@ impl Joining {
 
         let me = self.invite.replica;
         let mut r = Replica::blank(member.space, me, self.sign.clone(), self.boxk.clone());
-        let receipt = r.merge(&bundle)?;
+        let receipt = r.merge(&bundle, true)?;
         // The history must be whole, must show the scanned member as a
         // member under the scanned key, and must show this device admitted.
         if receipt.unknown_author > 0 || receipt.waiting > 0 {

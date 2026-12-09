@@ -129,6 +129,37 @@ pub struct Bundle {
     /// Which generation of each other replica's key chain the sender holds.
     pub chains: BTreeMap<ReplicaId, u32>,
     pub ops: Vec<SignedOp>,
+    /// Present when a target needs ops the sender no longer holds one by one.
+    pub snapshot: Option<Snapshot>,
+}
+
+/// How far an author's ops have been folded away, and the lamport of the
+/// last one folded.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Mark {
+    pub seq: u64,
+    pub lamport: u64,
+}
+
+/// The data as its sender holds it, for a replica too far behind to be
+/// brought up to date op by op (SPEC.md §5.6).
+///
+/// The content is taken on the sender's word. Who is a member is not: the
+/// ops that decide that travel in `certs` with their authors' signatures.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Snapshot {
+    /// Per author, the ops this stands in for.
+    pub base: BTreeMap<ReplicaId, Mark>,
+    pub content: State,
+    pub certs: Vec<SignedOp>,
+}
+
+/// When the last backup was made, and of what.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct BackupRecord {
+    pub made: u64,
+    pub destination: String,
+    pub at: LevelVector,
 }
 
 /// The newest report of what another replica holds.
@@ -172,13 +203,19 @@ pub struct Replica {
     pub(crate) boxk: Secret,
     /// Kept until every member is known to have seen the replacement.
     pub(crate) old_box: Vec<OldBox>,
-    /// Per author, ops 1..n with nothing missing.
+    /// Per author, how many ops have been folded into the state and dropped.
+    pub(crate) base: BTreeMap<ReplicaId, Mark>,
+    /// Per author, the ops after `base`, with nothing missing.
     pub(crate) log: BTreeMap<ReplicaId, Vec<Entry>>,
+    /// Folded ops that decide membership: kept, signed, for ever.
+    pub(crate) certs: BTreeMap<(ReplicaId, u64), Entry>,
     /// Ops received ahead of a missing predecessor.
     pub(crate) pending: BTreeMap<(ReplicaId, u64), Entry>,
     pub(crate) known: BTreeMap<ReplicaId, Known>,
     pub(crate) lamport: u64,
     pub(crate) state: State,
+    pub(crate) backup_key: Option<crate::vault::Key>,
+    pub(crate) last_backup: Option<BackupRecord>,
     /// This replica's own key chain.
     pub(crate) sending: Option<Chain>,
     /// Where this replica is on each other replica's chain.
@@ -197,8 +234,13 @@ struct Saved {
     sign: Secret,
     boxk: Secret,
     old_box: Vec<OldBox>,
+    base: BTreeMap<ReplicaId, Mark>,
+    state: State,
+    certs: Vec<SignedOp>,
     log: Vec<SignedOp>,
     pending: Vec<SignedOp>,
+    backup_key: Option<crate::vault::Key>,
+    last_backup: Option<BackupRecord>,
     known: BTreeMap<ReplicaId, Known>,
     sending: Option<Chain>,
     receiving: BTreeMap<ReplicaId, Chain>,
@@ -287,6 +329,8 @@ pub struct Receipt {
     pub sender_lacks: u64,
     /// Devices this bundle showed to have been removed.
     pub removed: Vec<ReplicaId>,
+    /// The bundle carried a snapshot, which was taken in.
+    pub snapshot: bool,
 }
 
 impl Receipt {
@@ -330,7 +374,11 @@ impl Replica {
             sign,
             boxk,
             old_box: Vec::new(),
+            base: BTreeMap::new(),
             log: BTreeMap::new(),
+            certs: BTreeMap::new(),
+            backup_key: None,
+            last_backup: None,
             pending: BTreeMap::new(),
             known: BTreeMap::new(),
             lamport: 0,
@@ -487,9 +535,10 @@ impl Replica {
         self.state.replicas.get(&r).map(|i| i.person)
     }
 
-    /// Person and device label of any replica ever admitted.
+    /// Person and device label of any replica ever admitted, or named in
+    /// history carried over from a backup.
     pub fn label(&self, r: ReplicaId) -> Option<(&str, &str)> {
-        let info = self.state.replicas.get(&r)?;
+        let Some(info) = self.state.replicas.get(&r) else { return self.state.former(r) };
         Some((self.state.people.get(&info.person).map_or("?", String::as_str), &info.device))
     }
 
@@ -510,14 +559,27 @@ impl Replica {
     /// This replica's level vector.
     pub fn have(&self) -> LevelVector {
         let mut v = LevelVector::default();
-        for (&r, ops) in &self.log {
-            v.raise(r, ops.len() as u64);
+        for r in self.authors() {
+            v.raise(r, self.level(r));
         }
         v
     }
 
+    fn authors(&self) -> BTreeSet<ReplicaId> {
+        self.log.keys().chain(self.base.keys()).copied().collect()
+    }
+
+    fn folded(&self, r: ReplicaId) -> u64 {
+        self.base.get(&r).map_or(0, |m| m.seq)
+    }
+
     pub(crate) fn level(&self, r: ReplicaId) -> u64 {
-        self.log.get(&r).map_or(0, |ops| ops.len() as u64)
+        self.folded(r) + self.log.get(&r).map_or(0, |ops| ops.len() as u64)
+    }
+
+    /// How many ops are still held one by one.
+    pub fn log_len(&self) -> usize {
+        self.log.values().map(Vec::len).sum()
     }
 
     /// Every other current member.
@@ -589,7 +651,8 @@ impl Replica {
             }
         };
         let mut ops = Vec::new();
-        for (&author, held) in &self.log {
+        let mut too_far_behind = false;
+        for author in self.authors() {
             // A replica always has its own ops, so it never needs them back.
             let start = targets
                 .iter()
@@ -603,7 +666,11 @@ impl Replica {
                 // Nobody known yet: send everything.
                 None => 0,
             };
-            ops.extend(held.iter().skip(start as usize).map(|e| e.signed.clone()));
+            let folded = self.folded(author);
+            too_far_behind |= start < folded;
+            if let Some(held) = self.log.get(&author) {
+                ops.extend(held.iter().skip(start.saturating_sub(folded) as usize).map(|e| e.signed.clone()));
+            }
         }
         Bundle {
             space: self.space,
@@ -613,14 +680,119 @@ impl Replica {
             known: self.known.iter().map(|(&r, k)| (r, k.vector.clone())).collect(),
             chains: self.receiving.iter().map(|(&r, c)| (r, c.generation)).collect(),
             ops,
+            snapshot: too_far_behind.then(|| self.snapshot()),
         }
     }
 
-    /// Everything held, for a device that is starting from nothing.
-    pub(crate) fn everything(&self, now: u64) -> Bundle {
-        let mut bundle = self.bundle(Some(&BTreeSet::new()), now);
-        bundle.ops = self.log.values().flatten().map(|e| e.signed.clone()).collect();
-        bundle
+    pub(crate) fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            base: self.base.clone(),
+            content: self.state.content(),
+            certs: self.certs.values().map(|e| e.signed.clone()).collect(),
+        }
+    }
+
+    /// Fold away every op that all current members are known to hold
+    /// (SPEC.md §5.6). Their effect stays in the data; the ops themselves
+    /// are dropped, except those that decide membership, which are kept
+    /// with their signatures. Returns how many were folded.
+    pub fn compact(&mut self) -> usize {
+        let peers = self.peers();
+        let mut folded = 0;
+        for author in self.authors() {
+            let stable = peers
+                .iter()
+                .filter(|&&p| p != author)
+                .map(|p| self.known.get(p).map_or(0, |k| k.vector.get(author)))
+                .min()
+                .unwrap_or(u64::MAX)
+                .min(self.level(author));
+            let from = self.folded(author);
+            if stable <= from {
+                continue;
+            }
+            let held = self.log.get_mut(&author).expect("level is above the fold");
+            let gone: Vec<Entry> = held.drain(..(stable - from) as usize).collect();
+            let last = gone.last().expect("at least one").op.lamport;
+            self.base.insert(author, Mark { seq: stable, lamport: last });
+            folded += gone.len();
+            for entry in gone {
+                if State::is_membership(&entry.op) {
+                    self.certs.insert((author, entry.op.seq), entry);
+                }
+            }
+        }
+        self.log.retain(|_, held| !held.is_empty());
+        folded
+    }
+
+    /// Check and apply the membership ops that came with a snapshot.
+    /// Returns those whose author is not (yet) known.
+    fn take_certs<'a>(
+        &mut self,
+        certs: Vec<&'a SignedOp>,
+        base: &BTreeMap<ReplicaId, Mark>,
+    ) -> Result<Vec<&'a SignedOp>, ReceiveError> {
+        // An op's author may be admitted by another op in the same list.
+        let mut todo = certs;
+        loop {
+            let mut left = Vec::new();
+            for &signed in &todo {
+                let op: Op = from_cbor(&signed.bytes.0)
+                    .ok_or(ReceiveError::BadOp { replica: ReplicaId([0; 16]), seq: 0 })?;
+                let bad = ReceiveError::BadOp { replica: op.replica, seq: op.seq };
+                if !State::is_membership(&op) || op.seq == 0 {
+                    return Err(bad);
+                }
+                let id = (op.replica, op.seq);
+                // Not covered by the snapshot, or held already.
+                let ahead = op.seq > base.get(&op.replica).map_or(0, |m| m.seq);
+                let in_log = op.seq > self.folded(op.replica) && op.seq <= self.level(op.replica);
+                if ahead || in_log || self.certs.contains_key(&id) {
+                    continue;
+                }
+                let Some(key) = self.author_key(&op) else {
+                    left.push(signed);
+                    continue;
+                };
+                crypto::verify(&key.0, OP_DOMAIN, &[&self.space.0, &signed.bytes.0], &signed.sig.0)
+                    .map_err(|_| ReceiveError::BadSignature { replica: op.replica, seq: op.seq })?;
+                self.check_admission(&op)?;
+                self.lamport = self.lamport.max(op.lamport);
+                self.state.apply(&op);
+                self.certs.insert(id, Entry { op, signed: signed.clone() });
+            }
+            let stuck = left.len() == todo.len();
+            todo = left;
+            if stuck || todo.is_empty() {
+                return Ok(todo);
+            }
+        }
+    }
+
+    /// Take in a snapshot. Membership ops are checked like any other op;
+    /// the rest is merged as given. Returns membership ops that could not
+    /// be checked yet, to try again once the bundle's own ops are in.
+    fn adopt<'a>(&mut self, snapshot: &'a Snapshot) -> Result<Vec<&'a SignedOp>, ReceiveError> {
+        let unchecked = self.take_certs(snapshot.certs.iter().collect(), &snapshot.base)?;
+        self.state.merge_content(&snapshot.content);
+        self.lamport = self.lamport.max(snapshot.content.max_lamport());
+        for (&author, &mark) in &snapshot.base {
+            if author == self.me || mark.seq <= self.level(author) {
+                continue;
+            }
+            // Jump: everything up to the mark is now in the data.
+            self.log.remove(&author);
+            self.base.insert(author, mark);
+            self.lamport = self.lamport.max(mark.lamport);
+            self.pending.retain(|&(r, seq), _| r != author || seq > mark.seq);
+            let mut seq = mark.seq;
+            while let Some(waiting) = self.pending.remove(&(author, seq + 1)) {
+                self.append(waiting)?;
+                seq += 1;
+            }
+        }
+        Ok(unchecked)
     }
 
     // ---- receiving -------------------------------------------------------
@@ -635,13 +807,14 @@ impl Replica {
             return Err(ReceiveError::OwnBundle);
         }
         match self.sender_key(bundle.sender) {
-            Ok(_) => self.merge(bundle),
+            Ok(_) => self.merge(bundle, true),
             // A removed device is heard out in one case only: when what it
             // brings shows that its removal does not stand (two devices
             // removed each other, and this one had heard only one side).
             Err(ReceiveError::Removed(r)) => {
                 let mut trial = self.clone();
-                let receipt = trial.merge(bundle).map_err(|_| ReceiveError::Removed(r))?;
+                // Only its signed ops are looked at, never a snapshot.
+                let receipt = trial.merge(bundle, false).map_err(|_| ReceiveError::Removed(r))?;
                 trial.sender_key(r)?;
                 *self = trial;
                 Ok(receipt)
@@ -652,9 +825,14 @@ impl Replica {
 
     /// `receive` without the check that the sender is a member: a joining
     /// device learns who the members are from the bundle itself.
-    pub(crate) fn merge(&mut self, bundle: &Bundle) -> Result<Receipt, ReceiveError> {
+    pub(crate) fn merge(&mut self, bundle: &Bundle, snapshots: bool) -> Result<Receipt, ReceiveError> {
         let mut next = self.clone();
         let mut receipt = Receipt { sender: Some(bundle.sender), ..Receipt::default() };
+        let mut unchecked = Vec::new();
+        if let (Some(snapshot), true) = (&bundle.snapshot, snapshots) {
+            unchecked = next.adopt(snapshot)?;
+            receipt.snapshot = true;
+        }
 
         // An op can only be checked once its author has been admitted, and
         // the admission may be later in the same bundle. Go round until
@@ -676,6 +854,11 @@ impl Replica {
             }
         }
         receipt.unknown_author = todo.len() as u64;
+        if let Some(snapshot) = &bundle.snapshot {
+            // Whatever is still unchecked was written by someone this
+            // replica does not accept; their ops are dropped just below.
+            next.take_certs(unchecked, &snapshot.base)?;
+        }
 
         let me = next.me;
         let from = next.known.entry(bundle.sender).or_default();
@@ -721,22 +904,20 @@ impl Replica {
     fn drop_unadmitted(&mut self) {
         let me = self.me;
         let out: Vec<ReplicaId> =
-            self.log.keys().filter(|r| **r != me && !self.state.replicas.contains_key(r)).copied().collect();
+            self.authors().into_iter().filter(|r| *r != me && !self.state.replicas.contains_key(r)).collect();
         if out.is_empty() {
             return;
         }
         for r in &out {
             self.log.remove(r);
+            self.base.remove(r);
             self.receiving.remove(r);
             self.chain_seen.remove(r);
             self.known.remove(r);
+            self.state.forget_author(*r);
         }
         self.pending.retain(|(r, _), _| !out.contains(r));
-        let mut state = State::default();
-        for entry in self.log.values().flatten() {
-            state.apply(&entry.op);
-        }
-        self.state = state;
+        self.certs.retain(|(r, _), _| !out.contains(r));
         // Their ops may have been what admitted someone else.
         self.drop_unadmitted();
     }
@@ -775,8 +956,13 @@ impl Replica {
             return Err(bad);
         }
         let held = self.level(op.replica);
+        let folded = self.folded(op.replica);
+        if op.seq <= folded {
+            // Folded away: nothing to compare it with.
+            return Ok(Ingest::Duplicate);
+        }
         if op.seq <= held {
-            return if self.log[&op.replica][op.seq as usize - 1].signed == *signed {
+            return if self.log[&op.replica][(op.seq - folded) as usize - 1].signed == *signed {
                 Ok(Ingest::Duplicate)
             } else {
                 Err(clash)
@@ -812,13 +998,25 @@ impl Replica {
     fn append(&mut self, entry: Entry) -> Result<(), ReceiveError> {
         let op = &entry.op;
         let bad = ReceiveError::BadOp { replica: op.replica, seq: op.seq };
-        if self.log.get(&op.replica).and_then(|ops| ops.last()).is_some_and(|last| op.lamport <= last.op.lamport) {
+        let last = match self.log.get(&op.replica).and_then(|ops| ops.last()) {
+            Some(entry) => entry.op.lamport,
+            None => self.base.get(&op.replica).map_or(0, |m| m.lamport),
+        };
+        if op.lamport <= last {
             return Err(bad);
         }
+        self.check_admission(op)?;
+        self.lamport = self.lamport.max(op.lamport);
+        self.state.apply(op);
+        self.log.entry(op.replica).or_default().push(entry);
+        Ok(())
+    }
+
+    fn check_admission(&self, op: &Op) -> Result<(), ReceiveError> {
         // Only the founder's first op may be a founding op.
         if let OpBody::Genesis { sign_key, nonce, .. } = &op.body {
             if op.seq != 1 || space_id(sign_key, nonce) != self.space {
-                return Err(bad);
+                return Err(ReceiveError::BadOp { replica: op.replica, seq: op.seq });
             }
         }
         // Nobody may be re-admitted under a different identity.
@@ -832,9 +1030,6 @@ impl Replica {
                 return Err(ReceiveError::KeyMismatch(replica));
             }
         }
-        self.lamport = self.lamport.max(op.lamport);
-        self.state.apply(op);
-        self.log.entry(op.replica).or_default().push(entry);
         Ok(())
     }
 
@@ -879,12 +1074,15 @@ impl Replica {
     /// Not encrypted: at-rest protection is the caller's job for now.
     pub fn save(&self) -> Vec<u8> {
         to_cbor(&Saved {
-            version: 2,
+            version: 3,
             space: self.space,
             me: self.me,
             sign: self.sign.clone(),
             boxk: self.boxk.clone(),
             old_box: self.old_box.clone(),
+            base: self.base.clone(),
+            state: self.state.clone(),
+            certs: self.certs.values().map(|e| e.signed.clone()).collect(),
             log: self.log.values().flatten().map(|e| e.signed.clone()).collect(),
             pending: self.pending.values().map(|e| e.signed.clone()).collect(),
             known: self.known.clone(),
@@ -892,17 +1090,28 @@ impl Replica {
             receiving: self.receiving.clone(),
             chain_seen: self.chain_seen.clone(),
             rekey_due: self.rekey_due,
+            backup_key: self.backup_key.clone(),
+            last_backup: self.last_backup.clone(),
         })
     }
 
     pub fn load(bytes: &[u8]) -> Option<Self> {
         let saved: Saved = from_cbor(bytes)?;
-        if saved.version != 2 {
+        if saved.version != 3 {
             return None;
         }
         let mut r = Replica::blank(saved.space, saved.me, saved.sign, saved.boxk);
         r.old_box = saved.old_box;
-        // Already verified when first received.
+        r.base = saved.base;
+        r.state = saved.state;
+        r.state.resolve();
+        r.lamport = r.state.max_lamport();
+        for signed in &saved.certs {
+            let op: Op = from_cbor(&signed.bytes.0)?;
+            r.certs.insert((op.replica, op.seq), Entry { op, signed: signed.clone() });
+        }
+        // Already verified when first received, and already in the data:
+        // applying an op twice changes nothing.
         let mut scratch = Receipt::default();
         for signed in saved.log.iter().chain(&saved.pending) {
             r.ingest(signed, false, &mut scratch).ok()?;
@@ -912,6 +1121,8 @@ impl Replica {
         r.receiving = saved.receiving;
         r.chain_seen = saved.chain_seen;
         r.rekey_due = saved.rekey_due;
+        r.backup_key = saved.backup_key;
+        r.last_backup = saved.last_backup;
         Some(r)
     }
 }

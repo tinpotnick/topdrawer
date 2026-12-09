@@ -5,6 +5,7 @@ edition.workspace = true
 description = "Top Drawer protocol core: ops, merge, levels, bundles (SPEC.md §4-§5)"
 
 [dependencies]
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
 chacha20poly1305 = "0.11.0"
 ciborium = "0.2.2"
 ed25519-dalek = "3.0.0"

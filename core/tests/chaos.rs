@@ -24,7 +24,8 @@ fn deliver(to: &mut Replica, file: &[u8], seed: u64) -> bool {
 
 /// `joiners` more devices join part-way through, and with `removals` the
 /// founder removes devices as it goes. A removed device carries on, unaware.
-fn run(seed: u64, start: usize, steps: usize, joiners: usize, removals: bool) {
+/// With `folding`, devices fold away acknowledged ops whenever they like.
+fn run(seed: u64, start: usize, steps: usize, joiners: usize, removals: bool, folding: bool) {
     let mut rng = Rng::seeded(seed);
     let mut reps = vec![Replica::found("person0", "device0", 0, &mut rng)];
     let join = |reps: &mut Vec<Replica>, now: u64, rng: &mut Rng| {
@@ -68,6 +69,13 @@ fn run(seed: u64, start: usize, steps: usize, joiners: usize, removals: bool) {
                     reps[i].rename_person(p, &format!("renamed{step}"), now);
                 }
             }
+            13 => {
+                let space = SpaceId([rng.below(2) as u8; 16]);
+                reps[i].author(
+                    OpBody::Keep { space, label: format!("backup{step}"), file: Blob(vec![step as u8; 40]) },
+                    now,
+                );
+            }
             20 if to_join > 0 && rng.chance(25) => {
                 to_join -= 1;
                 join(&mut reps, now, &mut rng);
@@ -103,6 +111,10 @@ fn run(seed: u64, start: usize, steps: usize, joiners: usize, removals: bool) {
         while !in_flight.is_empty() && rng.chance(40) {
             let (to, file) = in_flight.swap_remove(rng.below(in_flight.len()));
             opened += deliver(&mut reps[to], &file, seed) as u64;
+        }
+        if folding && rng.chance(15) {
+            let j = rng.below(reps.len());
+            reps[j].compact();
         }
         // Now and then a device is restarted from its saved state.
         if rng.chance(3) {
@@ -150,39 +162,60 @@ fn run(seed: u64, start: usize, steps: usize, joiners: usize, removals: bool) {
         assert_eq!(back.state(), r.state(), "seed {seed}: replay differs");
     }
     assert!(opened > 0 || steps < 20);
+
+    // With everything acknowledged, every op can be folded away, and life
+    // goes on afterwards.
+    let ids: BTreeSet<ReplicaId> = live.iter().map(|r| r.id()).collect();
+    let agreed = live[0].state().clone();
+    let mut live: Vec<&mut Replica> = reps.iter_mut().filter(|r| ids.contains(&r.id())).collect();
+    for r in &mut live {
+        r.compact();
+        assert_eq!(r.log_len(), 0, "seed {seed}: something could not be folded");
+        assert_eq!(*r.state(), agreed, "seed {seed}: folding changed the data");
+    }
+    if live.len() > 1 {
+        let now = (steps + 100) as u64;
+        live[1].set_field(ItemId([9; 16]), "after", Value::Text("folding".into()), now);
+        let file = live[1].seal(None, now, &mut rng);
+        let expect = live[1].state().clone();
+        for (i, r) in live.iter_mut().enumerate().filter(|(i, _)| *i != 1) {
+            r.open(&file).unwrap_or_else(|e| panic!("seed {seed}: device {i} after folding: {e:?}"));
+            assert_eq!(*r.state(), expect, "seed {seed}: data differs after folding");
+        }
+    }
 }
 
 #[test]
 fn two_replicas_converge() {
     for seed in 1..=200 {
-        run(seed, 2, 120, 0, false);
+        run(seed, 2, 120, 0, false, seed % 2 == 0);
     }
 }
 
 #[test]
 fn three_replicas_converge() {
     for seed in 1..=200 {
-        run(seed, 3, 200, 0, false);
+        run(seed, 3, 200, 0, false, seed % 2 == 0);
     }
 }
 
 #[test]
 fn five_replicas_converge() {
     for seed in 1..=60 {
-        run(seed, 5, 300, 0, false);
+        run(seed, 5, 300, 0, false, seed % 2 == 0);
     }
 }
 
 #[test]
 fn devices_joining_part_way_converge() {
     for seed in 1..=120 {
-        run(seed, 2, 250, 3, false);
+        run(seed, 2, 250, 3, false, seed % 2 == 0);
     }
 }
 
 #[test]
 fn removals_part_way_leave_the_rest_in_agreement() {
     for seed in 1..=200 {
-        run(seed, 4, 300, 2, true);
+        run(seed, 4, 300, 2, true, seed % 2 == 0);
     }
 }

@@ -10,14 +10,15 @@ already use. Design: [SPEC.md](SPEC.md).
 
 ## State
 
-Slices 1 to 3 of the build plan: ops, merge rules, levels and
-acknowledgements; signed ops; signed, encrypted bundles with a forward-moving
-key chain; pairing with a sealed welcome file; people with several devices;
-removing a device; rotating keys.
+Slices 1 to 4 of the build plan, which is the whole protocol: ops, merge
+rules, levels and acknowledgements; signed ops; signed, encrypted bundles
+with a forward-moving key chain; pairing with a sealed welcome file; people
+with several devices; removing a device; rotating keys; folding away
+acknowledged changes; backup files opened by a five-word recovery phrase;
+backups held by the other members; an encrypted local store.
 
 **Not ready for real secrets.** The cryptographic design has had no
-independent review, the local store (`topdrawer.db`) holds private keys
-unencrypted, and there is no backup yet (see SPEC.md §10).
+independent review (see SPEC.md §7.7 and §10). The app is not built.
 
 ## Try it
 
@@ -50,6 +51,22 @@ is refused, by design. A welcome opens only on the device it was made for.
 A second device of your own: `td admit <invite> --mine`. Losing one:
 `td remove <device>` on any other, then `td send` so the rest hear of it.
 
+Backup, and getting it back:
+
+    td -C bob backup -o home.tdbackup --to "USB stick"   # first time: prints the
+                                                         # recovery phrase, once
+    td -C bob status                                     # "Backup: … 3 changes behind"
+    td -C new restore home.tdbackup --phrase "<five words>" --person Bob --device phone
+
+A backup of one space can be held by the members of another:
+
+    td -C bob keep private.tdbackup --label "Bob's private things"
+    td -C bob send -o to-bet.topdrawer        # it travels with ordinary sync
+    td -C bet kept                            # she holds it, and cannot read it
+    td -C bet kept --export 1 -o returned.tdbackup
+
+Set `TD_PASSPHRASE` and a device's files are encrypted under it.
+
 Other commands: `set`, `unset`, `rm`, `rename`, `card`, `invite`,
 `send --to <person or device>`, `send --text` (prints the bundle as pasteable
 text). `td --help` lists them.
@@ -63,7 +80,12 @@ text). `td --help` lists them.
   rotation, and what happens when devices remove each other.
 - `core/tests/wire.rs` — the encrypted file: tampering, outsiders, the ratchet,
   key hand-over.
+- `core/tests/backup.rs` — folding, snapshots, backup and restore, backups
+  held for others.
 - `core/tests/chaos.rs` — hundreds of random sessions over a network that
   loses, duplicates, delays and reorders encrypted bundles, with devices
-  joining, restarting, changing keys and being removed along the way; every
-  remaining member must end with the same data.
+  joining, restarting, changing keys, folding and being removed along the
+  way; every remaining member must end with the same data.
+
+The recovery phrase words are the EFF long word list (`core/src/words.txt`),
+by the Electronic Frontier Foundation, CC BY 3.0.

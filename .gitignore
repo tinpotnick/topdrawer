@@ -12,3 +12,4 @@ topdrawer.db
 joining.db
 *.topdrawer
 !spike/test.topdrawer
+*.tdbackup

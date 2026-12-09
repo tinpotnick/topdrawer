@@ -1,5 +1,5 @@
 use crate::ids::Blob;
-use crate::{ItemId, LevelVector, PersonId, PublicKey, ReplicaId, Signature};
+use crate::{ItemId, LevelVector, PersonId, PublicKey, ReplicaId, Signature, SpaceId};
 use serde::{Deserialize, Serialize};
 
 /// Orders writes: higher lamport wins, replica id breaks ties.
@@ -78,6 +78,9 @@ pub enum OpBody {
     SetBoxKey { box_key: PublicKey },
     /// Rename a person.
     SetPerson { person: PersonId, name: String },
+    /// Put a backup file of another space here for safe keeping, replacing
+    /// the author's previous one for that space. An empty file withdraws it.
+    Keep { space: SpaceId, label: String, file: Blob },
 }
 
 /// An op exactly as its author encoded it, with the author's signature over

@@ -1,26 +1,37 @@
 //! The data, derived from a set of ops (SPEC.md §4.3).
 //!
 //! Every `apply` only inserts into sets and maps keyed by op identity, so the
-//! result depends on which ops were applied and not on the order.
+//! result depends on which ops were applied and not on the order, and
+//! applying an op twice changes nothing.
 
-use crate::{ItemId, LevelVector, Op, OpBody, PersonId, PublicKey, ReplicaId, Stamp, Value};
+use crate::ids::Blob;
+use crate::{ItemId, LevelVector, Op, OpBody, PersonId, PublicKey, ReplicaId, SpaceId, Stamp, Value};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Default, PartialEq, Eq, Debug)]
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct State {
     items: BTreeMap<ItemId, Item>,
     /// Every admission and removal seen, valid or not.
     member_ops: BTreeMap<Stamp, MemberOp>,
     /// Each replica's newest replacement box key, by its own seq.
     box_keys: BTreeMap<ReplicaId, (u64, PublicKey)>,
-    renames: BTreeMap<PersonId, (Stamp, String)>,
+    renames: BTreeMap<PersonId, BTreeMap<Stamp, String>>,
+    /// Backups of other spaces held here for safe keeping: the newest from
+    /// each device that put one in (SPEC.md §8.3).
+    kept: BTreeMap<(SpaceId, ReplicaId), Kept>,
+    /// Names for the authors of history carried over from a restored
+    /// backup, who are not members of this space.
+    former: BTreeMap<ReplicaId, (String, String)>,
     /// Everyone ever validly admitted, removed members included. Worked out
-    /// from `member_ops`.
+    /// from `member_ops`, never stored or sent.
+    #[serde(skip)]
     pub replicas: BTreeMap<ReplicaId, ReplicaInfo>,
+    #[serde(skip)]
     pub people: BTreeMap<PersonId, String>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 struct MemberOp {
     author: ReplicaId,
     seq: u64,
@@ -28,13 +39,13 @@ struct MemberOp {
     change: Change,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 enum Change {
     Admit { founder: bool, replica: ReplicaId, info: ReplicaInfo, name: String },
     Remove { replica: ReplicaId, upto: u64 },
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct ReplicaInfo {
     pub person: PersonId,
     pub device: String,
@@ -43,7 +54,7 @@ pub struct ReplicaInfo {
     pub removed: Option<Removal>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Removal {
     pub by: ReplicaId,
     /// The removed replica's admissions and removals numbered above this do
@@ -52,7 +63,19 @@ pub struct Removal {
     pub wall: u64,
 }
 
-#[derive(Clone, Default, PartialEq, Eq, Debug)]
+/// A backup of another space, put here by one of this space's members.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Kept {
+    /// The seq of the op that put it here.
+    pub seq: u64,
+    pub stamp: Stamp,
+    pub wall: u64,
+    pub label: String,
+    /// The backup file. Empty once withdrawn.
+    pub file: Blob,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Item {
     types: BTreeMap<Stamp, String>,
     fields: BTreeMap<String, Field>,
@@ -64,12 +87,12 @@ pub struct Item {
 
 /// Every write a field has received. The newest is the value; the rest is
 /// history.
-#[derive(Clone, Default, PartialEq, Eq, Debug)]
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Field {
     writes: BTreeMap<Stamp, Write>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Write {
     pub stamp: Stamp,
     pub wall: u64,
@@ -123,13 +146,29 @@ impl State {
                 }
             }
             OpBody::SetPerson { person, name } => {
-                let newest = self.renames.get(person).map_or(true, |(s, _)| stamp > *s);
-                if newest {
-                    self.renames.insert(*person, (stamp, name.clone()));
-                    self.resolve();
+                self.renames.entry(*person).or_default().insert(stamp, name.clone());
+                self.resolve();
+            }
+            OpBody::Keep { space, label, file } => {
+                let key = (*space, op.replica);
+                if self.kept.get(&key).map_or(true, |k| op.seq > k.seq) {
+                    self.kept.insert(
+                        key,
+                        Kept { seq: op.seq, stamp, wall: op.wall, label: label.clone(), file: file.clone() },
+                    );
                 }
             }
         }
+    }
+
+    /// Whether this op decides who is a member or where their keys go. Such
+    /// ops are always checked against their author's signature, even when
+    /// everything else arrives as a snapshot.
+    pub(crate) fn is_membership(op: &Op) -> bool {
+        matches!(
+            op.body,
+            OpBody::Genesis { .. } | OpBody::AddReplica { .. } | OpBody::DelReplica { .. } | OpBody::SetBoxKey { .. }
+        )
     }
 
     fn member(&mut self, op: &Op, change: Change) {
@@ -147,7 +186,7 @@ impl State {
     /// Two devices removing each other at once each cancel the other under
     /// that rule, so one has to give way: the removal by the device that
     /// has been in the space longest stands.
-    fn resolve(&mut self) {
+    pub(crate) fn resolve(&mut self) {
         let ops: Vec<(Stamp, &MemberOp)> = self.member_ops.iter().map(|(s, op)| (*s, op)).collect();
         // None: not yet known. The founding op always counts.
         let mut counts: Vec<Option<bool>> = ops
@@ -239,13 +278,130 @@ impl State {
                 info.box_key = *key;
             }
         }
-        for (p, (_, name)) in &self.renames {
-            if let Some(held) = people.get_mut(p) {
+        for (p, names) in &self.renames {
+            if let (Some(held), Some(name)) = (people.get_mut(p), names.values().next_back()) {
                 *held = name.clone();
             }
         }
         self.replicas = replicas;
         self.people = people;
+    }
+
+    /// Everything except who is a member: what a snapshot carries on its
+    /// sender's word alone (SPEC.md §5.6).
+    pub(crate) fn content(&self) -> State {
+        State {
+            items: self.items.clone(),
+            renames: self.renames.clone(),
+            kept: self.kept.clone(),
+            former: self.former.clone(),
+            ..State::default()
+        }
+    }
+
+    /// Take in the content of another state. Membership is left alone.
+    pub(crate) fn merge_content(&mut self, other: &State) {
+        for (id, theirs) in &other.items {
+            let mine = self.items.entry(*id).or_default();
+            for (s, t) in &theirs.types {
+                mine.types.entry(*s).or_insert_with(|| t.clone());
+            }
+            for (name, field) in &theirs.fields {
+                let f = mine.fields.entry(name.clone()).or_default();
+                for (s, w) in &field.writes {
+                    f.writes.entry(*s).or_insert_with(|| w.clone());
+                }
+            }
+            for (s, seen) in &theirs.deletes {
+                mine.deletes.entry(*s).or_insert_with(|| seen.clone());
+            }
+            mine.content.extend(theirs.content.iter().copied());
+        }
+        for (p, names) in &other.renames {
+            let mine = self.renames.entry(*p).or_default();
+            for (s, n) in names {
+                mine.entry(*s).or_insert_with(|| n.clone());
+            }
+        }
+        for (key, k) in &other.kept {
+            if self.kept.get(key).map_or(true, |mine| k.seq > mine.seq) {
+                self.kept.insert(*key, k.clone());
+            }
+        }
+        for (r, label) in &other.former {
+            self.former.entry(*r).or_insert_with(|| label.clone());
+        }
+        self.resolve();
+    }
+
+    /// Undo everything one replica ever wrote, as if its ops had never been
+    /// applied.
+    pub(crate) fn forget_author(&mut self, r: ReplicaId) {
+        for item in self.items.values_mut() {
+            item.types.retain(|s, _| s.replica != r);
+            item.deletes.retain(|s, _| s.replica != r);
+            item.content.retain(|(a, _)| *a != r);
+            for field in item.fields.values_mut() {
+                field.writes.retain(|s, _| s.replica != r);
+            }
+            item.fields.retain(|_, f| !f.writes.is_empty());
+        }
+        self.items.retain(|_, it| {
+            !(it.types.is_empty() && it.fields.is_empty() && it.deletes.is_empty() && it.content.is_empty())
+        });
+        self.member_ops.retain(|_, op| op.author != r);
+        self.box_keys.remove(&r);
+        for names in self.renames.values_mut() {
+            names.retain(|s, _| s.replica != r);
+        }
+        self.renames.retain(|_, names| !names.is_empty());
+        self.kept.retain(|(_, by), _| *by != r);
+        self.resolve();
+    }
+
+    /// The highest lamport on anything held.
+    pub(crate) fn max_lamport(&self) -> u64 {
+        let items = self.items.values().flat_map(|it| {
+            it.types
+                .keys()
+                .chain(it.deletes.keys())
+                .chain(it.fields.values().flat_map(|f| f.writes.keys()))
+        });
+        items
+            .chain(self.member_ops.keys())
+            .chain(self.renames.values().flat_map(|n| n.keys()))
+            .map(|s| s.lamport)
+            .chain(self.kept.values().map(|k| k.stamp.lamport))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The items of a restored backup, for seeding a new space. Its members
+    /// become names for the history only.
+    pub(crate) fn carried_over(&self) -> State {
+        let mut former = self.former.clone();
+        for (r, info) in &self.replicas {
+            let person = self.people.get(&info.person).cloned().unwrap_or_default();
+            former.insert(*r, (person, info.device.clone()));
+        }
+        State { items: self.items.clone(), former, ..State::default() }
+    }
+
+    /// Person and device of an author who is not a member of this space.
+    pub fn former(&self, r: ReplicaId) -> Option<(&str, &str)> {
+        self.former.get(&r).map(|(p, d)| (p.as_str(), d.as_str()))
+    }
+
+    /// Backups of other spaces held here, withdrawn ones left out.
+    pub fn kept(&self) -> impl Iterator<Item = (SpaceId, ReplicaId, &Kept)> {
+        self.kept.iter().filter(|(_, k)| !k.file.0.is_empty()).map(|(&(space, by), k)| (space, by, k))
+    }
+
+    /// This state without the backups it is keeping for other spaces.
+    pub(crate) fn without_kept(&self) -> State {
+        let mut s = self.clone();
+        s.kept.clear();
+        s
     }
 
     fn write(&mut self, op: &Op, item: ItemId, field: &str, value: Option<Value>, prev: &[Stamp]) {

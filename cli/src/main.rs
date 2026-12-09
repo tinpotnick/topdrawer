@@ -9,9 +9,11 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::OnceLock;
+use topdrawer_core::vault::{self, Key, Stretch};
 use topdrawer_core::{
-    wire, Card, Entropy, Field, Invite, Item, ItemId, Joining, ReceiveError, Replica, ReplicaId, Stamp,
-    Value,
+    backup, wire, Card, Entropy, Field, Invite, Item, ItemId, Joining, ReceiveError, Replica, ReplicaId,
+    Stamp, Value,
 };
 
 type Res<T> = Result<T, Box<dyn Error>>;
@@ -19,6 +21,10 @@ type Res<T> = Result<T, Box<dyn Error>>;
 const STORE: &str = "topdrawer.db";
 /// A device that has shown its invite and is waiting for its welcome.
 const JOINING: &str = "joining.db";
+/// If set, the device's files are encrypted under this passphrase.
+const PASSPHRASE: &str = "TD_PASSPHRASE";
+/// The key the store was opened with, so saving does not derive it again.
+static STORE_KEY: OnceLock<Key> = OnceLock::new();
 
 #[derive(Parser)]
 #[command(name = "td", about = "Top Drawer: a shared record of household details, synced by passing files")]
@@ -69,6 +75,43 @@ enum Cmd {
     Members,
     /// Change a person's name
     Rename { person: String, name: String },
+    /// Write a backup file. The first time, prints the recovery phrase that opens it
+    Backup {
+        /// Where to write the file
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// A note of where the file is going, e.g. "Google Drive"
+        #[arg(long)]
+        to: Option<String>,
+        /// Do not write a backup; check that this is the recovery phrase
+        #[arg(long)]
+        check: Option<String>,
+    },
+    /// Start a new space on this device from a backup file and its recovery phrase
+    Restore {
+        file: PathBuf,
+        #[arg(long)]
+        phrase: String,
+        #[arg(long)]
+        person: String,
+        #[arg(long)]
+        device: String,
+    },
+    /// Put a backup file of another space into this one, so the other members' devices hold a copy
+    Keep {
+        file: PathBuf,
+        /// What to call it, e.g. "Bob's private things"
+        #[arg(long)]
+        label: String,
+    },
+    /// List the backups this space is holding, or write one out to hand back
+    Kept {
+        /// Which one to write out, by its number in the list
+        #[arg(long, requires = "out")]
+        export: Option<usize>,
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
     /// Add an item: td add policy "Car insurance" renewal=2027-03-01 provider=Aviva
     Add {
         item_type: String,
@@ -140,25 +183,56 @@ impl Entropy for Os {
     }
 }
 
+/// Read one of the device's files, decrypting it if it is encrypted.
+fn read_private(path: &Path) -> Res<Vec<u8>> {
+    let bytes = fs::read(path)?;
+    if !vault::is(&bytes, vault::STORE) {
+        return Ok(bytes);
+    }
+    let passphrase = std::env::var(PASSPHRASE)
+        .map_err(|_| format!("{} is encrypted: set {PASSPHRASE} to its passphrase", path.display()))?;
+    let (plain, key) = vault::open_with_passphrase(&bytes, vault::STORE, &passphrase)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let _ = STORE_KEY.set(key);
+    Ok(plain)
+}
+
 fn load(dir: &Path) -> Res<Replica> {
     let path = dir.join(STORE);
-    let bytes = fs::read(&path).map_err(|_| {
-        if dir.join(JOINING).exists() {
+    if !path.exists() {
+        return Err(if dir.join(JOINING).exists() {
             format!("{} has not finished joining yet (run `td join`)", dir.display())
         } else {
             format!("{} is not set up as a device yet (run `td init`)", dir.display())
         }
-    })?;
-    Replica::load(&bytes).ok_or_else(|| format!("{} is damaged or from another version", path.display()).into())
+        .into());
+    }
+    Replica::load(&read_private(&path)?)
+        .ok_or_else(|| format!("{} is damaged or from another version", path.display()).into())
 }
 
-/// Written to a temporary file and renamed, so a crash never leaves half a
-/// store. The file holds this device's private keys, unencrypted for now.
 fn save(dir: &Path, r: &Replica) -> Res<()> {
     write_private(dir, STORE, &r.save())
 }
 
+/// Written to a temporary file and renamed, so a crash never leaves half a
+/// file. These files hold the device's private keys: they are encrypted when
+/// TD_PASSPHRASE is set, and readable only by their owner either way.
 fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> Res<()> {
+    let sealed;
+    let bytes = match (STORE_KEY.get(), std::env::var(PASSPHRASE)) {
+        (Some(key), _) => {
+            sealed = vault::seal(vault::STORE, b"", key, bytes, &mut Os);
+            &sealed
+        }
+        (None, Ok(passphrase)) => {
+            let key = Key::from_passphrase(&passphrase, Stretch::STORE, &mut Os)?;
+            sealed = vault::seal(vault::STORE, b"", &key, bytes, &mut Os);
+            let _ = STORE_KEY.set(key);
+            &sealed
+        }
+        (None, Err(_)) => bytes,
+    };
     let tmp = dir.join(format!("{name}.tmp"));
     fs::write(&tmp, bytes)?;
     #[cfg(unix)]
@@ -171,9 +245,11 @@ fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> Res<()> {
 }
 
 fn load_joining(dir: &Path) -> Res<Joining> {
-    let bytes = fs::read(dir.join(JOINING))
-        .map_err(|_| format!("{} is not waiting to join a space (run `td init --join`)", dir.display()))?;
-    Joining::load(&bytes).ok_or_else(|| "the saved invite is damaged or from another version".into())
+    let path = dir.join(JOINING);
+    if !path.exists() {
+        return Err(format!("{} is not waiting to join a space (run `td init --join`)", dir.display()).into());
+    }
+    Joining::load(&read_private(&path)?).ok_or_else(|| "the saved invite is damaged or from another version".into())
 }
 
 fn run(cli: Cli) -> Res<()> {
@@ -296,6 +372,79 @@ fn run(cli: Cli) -> Res<()> {
             r.rename_person(*id, &new, now());
             save(&dir, &r)?;
             println!("{person} is now called {new}.");
+        }
+        Cmd::Backup { out, to, check } => {
+            let mut r = load(&dir)?;
+            if let Some(phrase) = check {
+                let key = r.backup_key().ok_or("no backup has been made yet, so there is no phrase to check")?;
+                println!("{}", if key.matches(&phrase) { "Yes, that is the recovery phrase." } else { "No, that is not the recovery phrase." });
+                return Ok(());
+            }
+            if r.backup_key().is_none() {
+                let phrase = vault::new_phrase(5, &mut Os);
+                r.set_backup_key(Key::from_passphrase(&phrase, Stretch::BACKUP, &mut Os)?);
+                println!("Recovery phrase for this space's backups. Write it down now: it is not stored");
+                println!("and will not be shown again. Without it a backup cannot be opened.\n\n  {phrase}\n");
+            }
+            let t = now();
+            let path = out.unwrap_or_else(|| PathBuf::from(format!("backup-{}-{t}.tdbackup", r.space().short())));
+            let destination = to.unwrap_or_else(|| path.display().to_string());
+            let file = r.backup(&destination, t, &mut Os).expect("key set above");
+            save(&dir, &r)?;
+            fs::write(&path, &file)?;
+            println!("Wrote {} ({} bytes). It is safe to store anywhere.", path.display(), file.len());
+        }
+        Cmd::Restore { file, phrase, person, device } => {
+            if dir.join(STORE).exists() || dir.join(JOINING).exists() {
+                return Err(format!("{} is already set up", dir.display()).into());
+            }
+            let bytes = fs::read(&file)?;
+            if backup::info(&bytes).is_none() {
+                return Err(format!("{} is not a Top Drawer backup", file.display()).into());
+            }
+            if !vault::phrase_words_known(&phrase) {
+                return Err("that is not a recovery phrase: at least one word is not on the list. Check the spelling.".into());
+            }
+            let r = Replica::restore(&bytes, &phrase, &person, &device, now(), &mut Os)
+                .map_err(|e| format!("could not open the backup: {e}"))?;
+            fs::create_dir_all(&dir)?;
+            save(&dir, &r)?;
+            let n = r.state().items().count();
+            println!("Restored {n} item{} into a new space, {}.", plural(n as u64), r.space().short());
+            println!("{person}'s {device} is its first device; pair the others again.");
+            println!("The same recovery phrase opens this space's backups.");
+        }
+        Cmd::Keep { file, label } => {
+            let mut r = load(&dir)?;
+            let bytes = fs::read(&file)?;
+            let info = r
+                .keep(&bytes, &label, now())
+                .ok_or_else(|| format!("{} is not a Top Drawer backup", file.display()))?;
+            save(&dir, &r)?;
+            println!("Holding \"{label}\" (backup of {}). Send a bundle so the others hold it too: td send", date(info.made));
+        }
+        Cmd::Kept { export, out } => {
+            let r = load(&dir)?;
+            let kept = r.kept();
+            if let (Some(n), Some(path)) = (export, out) {
+                let k = n.checked_sub(1).and_then(|i| kept.get(i)).ok_or("no backup with that number (see `td kept`)")?;
+                fs::write(&path, r.kept_file(k.space, k.by).expect("listed above"))?;
+                println!("Wrote \"{}\" to {}. Only its recovery phrase opens it.", k.label, path.display());
+                return Ok(());
+            }
+            if kept.is_empty() {
+                println!("No backups are being held here.");
+            }
+            for (i, k) in kept.iter().enumerate() {
+                let made = k.info.map_or("?".to_string(), |b| date(b.made));
+                println!("{}. \"{}\"  backup of {made}, {} bytes, put here by {}", i + 1, k.label, k.bytes, name(&r, k.by));
+                for id in &k.held_by {
+                    println!("     held by {}", name(&r, *id));
+                }
+                for id in &k.not_yet {
+                    println!("     not yet with {}", name(&r, *id));
+                }
+            }
         }
         Cmd::Add { item_type, title, fields } => {
             let mut r = load(&dir)?;
@@ -434,6 +583,8 @@ fn run(cli: Cli) -> Res<()> {
                 Ok(receipt) => receipt,
                 Err(e) => return Err(explain(&r, e).into()),
             };
+            // Changes everyone is now known to hold need not be kept one by one.
+            r.compact();
             save(&dir, &r)?;
             let sender = receipt.sender.expect("set on success");
             let from = name(&r, sender);
@@ -515,6 +666,17 @@ fn run(cli: Cli) -> Res<()> {
             }
             if r.pending_count() > 0 {
                 println!("\n{} change(s) waiting for earlier ones to arrive.", r.pending_count());
+            }
+            match (r.last_backup(), r.changes_since_backup()) {
+                (Some(b), Some(0)) => println!("\nBackup: {} to {}, up to date.", date(b.made), b.destination),
+                (Some(b), Some(n)) => {
+                    println!("\nBackup: {} to {}, {n} change{} behind. td backup", date(b.made), b.destination, plural(n))
+                }
+                _ => println!("\nNo backup has been made. td backup"),
+            }
+            let kept = r.kept().len();
+            if kept > 0 {
+                println!("Holding {kept} backup{} for safe keeping. td kept", plural(kept as u64));
             }
         }
     }
