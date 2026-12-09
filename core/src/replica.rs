@@ -1,0 +1,917 @@
+//! One replica's sync state and the bundle exchange (SPEC.md §5).
+
+use crate::crypto::{self, Entropy, Secret};
+use crate::ids::Blob;
+use crate::{
+    ItemId, LevelVector, Op, OpBody, PersonId, PublicKey, ReplicaId, Signature, SignedOp, SpaceId,
+    Stamp, State, Value,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+const OP_DOMAIN: &str = "topdrawer/v1/op";
+const CARD_PREFIX: &str = "tdcard:1:";
+const INVITE_PREFIX: &str = "tdjoin:1:";
+
+pub(crate) fn to_cbor<T: Serialize>(value: &T) -> Vec<u8> {
+    let mut out = Vec::new();
+    ciborium::ser::into_writer(value, &mut out).expect("writing to a Vec cannot fail");
+    out
+}
+
+pub(crate) fn from_cbor<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
+    ciborium::de::from_reader(bytes).ok()
+}
+
+fn space_id(sign_key: &PublicKey, nonce: &[u8; 16]) -> SpaceId {
+    let h = crypto::sha256(&[b"topdrawer/v1/space\0", &sign_key.0, nonce]);
+    SpaceId(h[..16].try_into().expect("16 of 32 bytes"))
+}
+
+/// What a member shows a device that is joining (the second QR code,
+/// SPEC.md §7.4): which space, and the key its welcome will be signed with.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Card {
+    pub space: SpaceId,
+    pub replica: ReplicaId,
+    pub sign_key: PublicKey,
+    pub person: String,
+    pub device: String,
+}
+
+impl Card {
+    pub fn to_text(&self) -> String {
+        format!("{CARD_PREFIX}{}", crypto::b64_encode(&to_cbor(self)))
+    }
+
+    pub fn from_text(text: &str) -> Option<Card> {
+        from_cbor(&crypto::b64_decode(text.trim().strip_prefix(CARD_PREFIX)?)?)
+    }
+}
+
+/// What a joining device shows a member (the first QR code).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Invite {
+    pub replica: ReplicaId,
+    pub sign_key: PublicKey,
+    /// Where members will send it chain keys once it has joined.
+    pub box_key: PublicKey,
+    /// Used once, for the welcome, then destroyed.
+    pub pairing_key: PublicKey,
+    pub person: String,
+    pub device: String,
+}
+
+impl Invite {
+    pub fn to_text(&self) -> String {
+        format!("{INVITE_PREFIX}{}", crypto::b64_encode(&to_cbor(self)))
+    }
+
+    pub fn from_text(text: &str) -> Option<Invite> {
+        from_cbor(&crypto::b64_decode(text.trim().strip_prefix(INVITE_PREFIX)?)?)
+    }
+}
+
+/// A device between showing its invite and opening its welcome. Holds the
+/// one-time pairing key: destroy it once [`Joining::accept`] has succeeded.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Joining {
+    pub(crate) invite: Invite,
+    pub(crate) sign: Secret,
+    pub(crate) boxk: Secret,
+    pub(crate) pairing: Secret,
+}
+
+impl Joining {
+    pub fn new(person: &str, device: &str, entropy: &mut impl Entropy) -> Self {
+        let sign = Secret(entropy.bytes());
+        let boxk = Secret(entropy.bytes());
+        let pairing = Secret(entropy.bytes());
+        let invite = Invite {
+            replica: ReplicaId(entropy.bytes()),
+            sign_key: PublicKey(crypto::sign_public(&sign)),
+            box_key: PublicKey(crypto::box_public(&boxk)),
+            pairing_key: PublicKey(crypto::box_public(&pairing)),
+            person: person.into(),
+            device: device.into(),
+        };
+        Joining { invite, sign, boxk, pairing }
+    }
+
+    pub fn invite(&self) -> &Invite {
+        &self.invite
+    }
+
+    /// Private keys included, unencrypted.
+    pub fn save(&self) -> Vec<u8> {
+        to_cbor(self)
+    }
+
+    pub fn load(bytes: &[u8]) -> Option<Self> {
+        from_cbor(bytes)
+    }
+}
+
+/// The contents of a bundle, before encryption (SPEC.md §5.2).
+///
+/// Ops inside are individually signed, but this form is readable: anything
+/// leaving the device goes through [`Replica::seal`].
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Bundle {
+    pub space: SpaceId,
+    pub sender: ReplicaId,
+    pub created: u64,
+    /// The acknowledgement: everything the sender holds.
+    pub have: LevelVector,
+    /// What the sender believes the other replicas hold.
+    pub known: BTreeMap<ReplicaId, LevelVector>,
+    /// Which generation of each other replica's key chain the sender holds.
+    pub chains: BTreeMap<ReplicaId, u32>,
+    pub ops: Vec<SignedOp>,
+}
+
+/// The newest report of what another replica holds.
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Known {
+    pub vector: LevelVector,
+    /// When that replica last told us directly (its clock), if ever.
+    pub heard: Option<u64>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub(crate) struct Entry {
+    pub(crate) op: Op,
+    pub(crate) signed: SignedOp,
+}
+
+/// A position on a key chain (SPEC.md §7.3).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub(crate) struct Chain {
+    pub(crate) generation: u32,
+    /// The bundle number `key` is for.
+    pub(crate) counter: u32,
+    pub(crate) key: Secret,
+    pub(crate) started: u64,
+}
+
+/// A box key this replica has replaced but may still be sent keys under.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub(crate) struct OldBox {
+    /// The seq of the op that announced its replacement.
+    pub(crate) replaced_at: u64,
+    pub(crate) key: Secret,
+}
+
+#[derive(Clone, Debug)]
+pub struct Replica {
+    pub(crate) space: SpaceId,
+    pub(crate) me: ReplicaId,
+    pub(crate) sign: Secret,
+    pub(crate) sign_key: PublicKey,
+    pub(crate) boxk: Secret,
+    /// Kept until every member is known to have seen the replacement.
+    pub(crate) old_box: Vec<OldBox>,
+    /// Per author, ops 1..n with nothing missing.
+    pub(crate) log: BTreeMap<ReplicaId, Vec<Entry>>,
+    /// Ops received ahead of a missing predecessor.
+    pub(crate) pending: BTreeMap<(ReplicaId, u64), Entry>,
+    pub(crate) known: BTreeMap<ReplicaId, Known>,
+    pub(crate) lamport: u64,
+    pub(crate) state: State,
+    /// This replica's own key chain.
+    pub(crate) sending: Option<Chain>,
+    /// Where this replica is on each other replica's chain.
+    pub(crate) receiving: BTreeMap<ReplicaId, Chain>,
+    /// Which generation of this replica's chain each peer says it holds.
+    pub(crate) chain_seen: BTreeMap<ReplicaId, u32>,
+    /// Someone has been removed since the sending chain was started.
+    pub(crate) rekey_due: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    version: u8,
+    space: SpaceId,
+    me: ReplicaId,
+    sign: Secret,
+    boxk: Secret,
+    old_box: Vec<OldBox>,
+    log: Vec<SignedOp>,
+    pending: Vec<SignedOp>,
+    known: BTreeMap<ReplicaId, Known>,
+    sending: Option<Chain>,
+    receiving: BTreeMap<ReplicaId, Chain>,
+    chain_seen: BTreeMap<ReplicaId, u32>,
+    rekey_due: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum ReceiveError {
+    /// Not a bundle at all, or damaged.
+    NotABundle,
+    /// Made by a newer version of the format.
+    UnsupportedVersion(u8),
+    WrongSpace,
+    OwnBundle,
+    /// The sender is not a member this replica knows.
+    UnknownSender(ReplicaId),
+    /// Older than a bundle already opened from this sender; its key is gone.
+    Superseded(ReplicaId),
+    /// The sender has started a key chain this replica has not been given.
+    NoKey(ReplicaId),
+    /// Too many bundles skipped to catch up.
+    TooFarAhead(ReplicaId),
+    /// Decryption or the sender's signature failed.
+    Forged,
+    /// Seq 0, a lamport that does not increase, or contents that do not decode.
+    BadOp { replica: ReplicaId, seq: u64 },
+    BadSignature { replica: ReplicaId, seq: u64 },
+    /// Two different ops claim the same identity.
+    Conflict { replica: ReplicaId, seq: u64 },
+    /// A replica is being admitted under a different identity from the one held.
+    KeyMismatch(ReplicaId),
+    /// The sender, or the device being admitted, has been removed from the space.
+    Removed(ReplicaId),
+    /// This device is not a member of the space (any more).
+    NotAMember,
+    /// A device cannot remove itself.
+    CannotRemoveSelf,
+    /// A welcome made for a different device, or by a different member than
+    /// the one whose card was scanned.
+    NotThisWelcome,
+}
+
+impl fmt::Display for ReceiveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use ReceiveError::*;
+        match self {
+            NotABundle => f.write_str("this is not a Top Drawer bundle, or it is damaged"),
+            UnsupportedVersion(v) => write!(f, "this bundle uses format version {v}, which this app does not understand"),
+            WrongSpace => f.write_str("this bundle belongs to a different space"),
+            OwnBundle => f.write_str("this bundle was made by this device"),
+            UnknownSender(r) => write!(f, "this bundle is from a device ({}) that has not been introduced yet", r.short()),
+            Superseded(_) => f.write_str("this bundle is older than one already opened from the same device"),
+            NoKey(_) => f.write_str("this bundle cannot be opened yet: its sender has not given this device a key"),
+            TooFarAhead(_) => f.write_str("too many bundles from this device were missed to catch up"),
+            Forged => f.write_str("this bundle failed its integrity check"),
+            BadOp { replica, seq } => write!(f, "change {seq} from {} is malformed", replica.short()),
+            BadSignature { replica, seq } => write!(f, "change {seq} from {} has a bad signature", replica.short()),
+            Conflict { replica, seq } => {
+                write!(f, "change {seq} from {} differs from the copy already held", replica.short())
+            }
+            KeyMismatch(r) => write!(f, "device {} is already known with different keys", r.short()),
+            Removed(r) => write!(f, "device {} has been removed from this space", r.short()),
+            NotAMember => f.write_str("this device is not a member of the space"),
+            CannotRemoveSelf => f.write_str("a device cannot remove itself; do it from another device"),
+            NotThisWelcome => f.write_str("this welcome is for a different device, or is not from the device whose card was scanned"),
+        }
+    }
+}
+impl std::error::Error for ReceiveError {}
+
+/// What receiving a bundle did.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Receipt {
+    pub sender: Option<ReplicaId>,
+    /// Ops applied, per author. Includes ops released from the waiting area.
+    pub applied: BTreeMap<ReplicaId, u64>,
+    /// Ops in the bundle that were already held.
+    pub duplicates: u64,
+    /// Ops still waiting for a predecessor after this bundle.
+    pub waiting: u64,
+    /// Ops set aside because their author has not been introduced yet. They
+    /// are not acknowledged, so they will be sent again.
+    pub unknown_author: u64,
+    /// Ops held here that the sender is not known to have.
+    pub sender_lacks: u64,
+    /// Devices this bundle showed to have been removed.
+    pub removed: Vec<ReplicaId>,
+}
+
+impl Receipt {
+    pub fn applied_total(&self) -> u64 {
+        self.applied.values().sum()
+    }
+}
+
+/// Sync position relative to one other replica (SPEC.md §5.5).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PeerStatus {
+    pub replica: ReplicaId,
+    pub person: String,
+    pub device: String,
+    /// How many of this replica's own ops the peer is known to hold…
+    pub has_of_mine: u64,
+    /// …out of this many.
+    pub mine_total: u64,
+    /// Ops held here, by any author, that the peer is not known to hold.
+    pub behind: u64,
+    /// How many of the peer's ops are held here…
+    pub have_of_theirs: u64,
+    /// …and the highest anyone has reported the peer reaching.
+    pub theirs_reported: u64,
+    pub heard: Option<u64>,
+}
+
+enum Ingest {
+    Applied,
+    Duplicate,
+    Parked,
+    UnknownAuthor,
+}
+
+impl Replica {
+    pub(crate) fn blank(space: SpaceId, me: ReplicaId, sign: Secret, boxk: Secret) -> Self {
+        Replica {
+            space,
+            me,
+            sign_key: PublicKey(crypto::sign_public(&sign)),
+            sign,
+            boxk,
+            old_box: Vec::new(),
+            log: BTreeMap::new(),
+            pending: BTreeMap::new(),
+            known: BTreeMap::new(),
+            lamport: 0,
+            state: State::default(),
+            sending: None,
+            receiving: BTreeMap::new(),
+            chain_seen: BTreeMap::new(),
+            rekey_due: false,
+        }
+    }
+
+    /// Start a new space with this replica as its first member.
+    pub fn found(person: &str, device: &str, now: u64, entropy: &mut impl Entropy) -> Self {
+        let sign = Secret(entropy.bytes());
+        let boxk = Secret(entropy.bytes());
+        let sign_key = PublicKey(crypto::sign_public(&sign));
+        let box_key = PublicKey(crypto::box_public(&boxk));
+        let nonce: [u8; 16] = entropy.bytes();
+        let mut r = Replica::blank(space_id(&sign_key, &nonce), ReplicaId(entropy.bytes()), sign, boxk);
+        r.author(
+            OpBody::Genesis {
+                sign_key,
+                box_key,
+                nonce,
+                person: PersonId(entropy.bytes()),
+                name: person.into(),
+                device: device.into(),
+            },
+            now,
+        );
+        r
+    }
+
+    /// Admit the device whose invite was scanned, and make the welcome file
+    /// to send it (SPEC.md §7.4). `person` says whose device it is when that
+    /// person is already in the space; `None` adds the invite's name as a
+    /// new person.
+    ///
+    /// Admitting the same invite again changes nothing and makes a fresh
+    /// welcome, in case the first was lost.
+    pub fn admit(
+        &mut self,
+        invite: &Invite,
+        person: Option<PersonId>,
+        now: u64,
+        entropy: &mut impl Entropy,
+    ) -> Result<Vec<u8>, ReceiveError> {
+        if !self.is_member() {
+            return Err(ReceiveError::NotAMember);
+        }
+        match self.state.replicas.get(&invite.replica) {
+            Some(held) if held.sign_key != invite.sign_key => {
+                return Err(ReceiveError::KeyMismatch(invite.replica));
+            }
+            Some(held) if held.removed.is_some() => return Err(ReceiveError::Removed(invite.replica)),
+            Some(_) => {}
+            None => {
+                self.author(
+                    OpBody::AddReplica {
+                        replica: invite.replica,
+                        sign_key: invite.sign_key,
+                        box_key: invite.box_key,
+                        person: person.unwrap_or_else(|| PersonId(entropy.bytes())),
+                        name: invite.person.clone(),
+                        device: invite.device.clone(),
+                    },
+                    now,
+                );
+            }
+        }
+        Ok(self.welcome(invite, now, entropy))
+    }
+
+    /// Remove a device from the space (SPEC.md §7.5). It keeps what it
+    /// already has; it is sent nothing more, and nothing more is accepted
+    /// from it.
+    pub fn remove(&mut self, replica: ReplicaId, now: u64) -> Result<(), ReceiveError> {
+        if !self.is_member() {
+            return Err(ReceiveError::NotAMember);
+        }
+        if replica == self.me {
+            return Err(ReceiveError::CannotRemoveSelf);
+        }
+        match self.state.replicas.get(&replica) {
+            None => return Err(ReceiveError::UnknownSender(replica)),
+            Some(info) if info.removed.is_some() => return Ok(()),
+            Some(_) => {}
+        }
+        let upto = self.level(replica);
+        self.author(OpBody::DelReplica { replica, upto }, now);
+        self.after_membership_change();
+        Ok(())
+    }
+
+    pub fn rename_person(&mut self, person: PersonId, name: &str, now: u64) {
+        self.author(OpBody::SetPerson { person, name: name.into() }, now);
+    }
+
+    /// Replace this replica's box key. The old one is kept until every
+    /// member is known to have seen the change.
+    pub fn rotate_box_key(&mut self, now: u64, entropy: &mut impl Entropy) {
+        let fresh = Secret(entropy.bytes());
+        let box_key = PublicKey(crypto::box_public(&fresh));
+        let old = std::mem::replace(&mut self.boxk, fresh);
+        let replaced_at = self.author(OpBody::SetBoxKey { box_key }, now).seq;
+        self.old_box.push(OldBox { replaced_at, key: old });
+        self.forget_old_box_keys();
+    }
+
+    /// Drop replaced box keys nobody can still be sealing to.
+    fn forget_old_box_keys(&mut self) {
+        let (me, peers) = (self.me, self.peers());
+        let known = &self.known;
+        self.old_box.retain(|old| {
+            !peers.iter().all(|p| known.get(p).is_some_and(|k| k.vector.get(me) >= old.replaced_at))
+        });
+    }
+
+    /// How many replaced box keys are still held.
+    pub fn old_box_keys(&self) -> usize {
+        self.old_box.len()
+    }
+
+    /// What a joining device scans to know which space it is joining.
+    pub fn card(&self) -> Card {
+        let (person, device) = self.label(self.me).unwrap_or(("?", "?"));
+        Card {
+            space: self.space,
+            replica: self.me,
+            sign_key: self.sign_key,
+            person: person.to_string(),
+            device: device.to_string(),
+        }
+    }
+    pub fn space(&self) -> SpaceId {
+        self.space
+    }
+    pub fn id(&self) -> ReplicaId {
+        self.me
+    }
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+    pub fn pending_count(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// False once this replica has learned of its own removal.
+    pub fn is_member(&self) -> bool {
+        self.state.replicas.get(&self.me).is_some_and(|i| i.removed.is_none())
+    }
+
+    pub fn person(&self, r: ReplicaId) -> Option<PersonId> {
+        self.state.replicas.get(&r).map(|i| i.person)
+    }
+
+    /// Person and device label of any replica ever admitted.
+    pub fn label(&self, r: ReplicaId) -> Option<(&str, &str)> {
+        let info = self.state.replicas.get(&r)?;
+        Some((self.state.people.get(&info.person).map_or("?", String::as_str), &info.device))
+    }
+
+    /// Signing and box public keys of anyone ever admitted.
+    pub(crate) fn keys(&self, r: ReplicaId) -> Option<(PublicKey, PublicKey)> {
+        self.state.replicas.get(&r).map(|info| (info.sign_key, info.box_key))
+    }
+
+    /// The signing key of a current member, whose bundles are accepted.
+    pub(crate) fn sender_key(&self, r: ReplicaId) -> Result<PublicKey, ReceiveError> {
+        match self.state.replicas.get(&r) {
+            None => Err(ReceiveError::UnknownSender(r)),
+            Some(info) if info.removed.is_some() => Err(ReceiveError::Removed(r)),
+            Some(info) => Ok(info.sign_key),
+        }
+    }
+
+    /// This replica's level vector.
+    pub fn have(&self) -> LevelVector {
+        let mut v = LevelVector::default();
+        for (&r, ops) in &self.log {
+            v.raise(r, ops.len() as u64);
+        }
+        v
+    }
+
+    pub(crate) fn level(&self, r: ReplicaId) -> u64 {
+        self.log.get(&r).map_or(0, |ops| ops.len() as u64)
+    }
+
+    /// Every other current member.
+    pub fn peers(&self) -> BTreeSet<ReplicaId> {
+        self.state
+            .replicas
+            .iter()
+            .filter(|(&r, info)| r != self.me && info.removed.is_none())
+            .map(|(&r, _)| r)
+            .collect()
+    }
+
+    // ---- authoring -------------------------------------------------------
+
+    /// Record and sign a new local change.
+    pub fn author(&mut self, body: OpBody, now: u64) -> &Op {
+        let me = self.me;
+        self.lamport += 1;
+        let op = Op { replica: me, seq: self.level(me) + 1, lamport: self.lamport, wall: now, body };
+        let bytes = to_cbor(&op);
+        let sig = crypto::sign(&self.sign, OP_DOMAIN, &[&self.space.0, &bytes]);
+        self.state.apply(&op);
+        let ops = self.log.entry(me).or_default();
+        ops.push(Entry { op, signed: SignedOp { bytes: Blob(bytes), sig: Signature(sig) } });
+        &ops.last().expect("just pushed").op
+    }
+
+    fn heads(&self, item: ItemId, field: &str) -> Vec<Stamp> {
+        self.state
+            .item(item)
+            .and_then(|it| it.field(field))
+            .map(|f| f.heads())
+            .unwrap_or_default()
+    }
+
+    pub fn set_field(&mut self, item: ItemId, field: &str, value: Value, now: u64) {
+        let prev = self.heads(item, field);
+        self.author(OpBody::SetField { item, field: field.into(), value, prev }, now);
+    }
+
+    pub fn del_field(&mut self, item: ItemId, field: &str, now: u64) {
+        let prev = self.heads(item, field);
+        self.author(OpBody::DelField { item, field: field.into(), prev }, now);
+    }
+
+    pub fn set_type(&mut self, item: ItemId, item_type: &str, now: u64) {
+        self.author(OpBody::SetType { item, item_type: item_type.into() }, now);
+    }
+
+    pub fn del_item(&mut self, item: ItemId, now: u64) {
+        let seen = self.have();
+        self.author(OpBody::DelItem { item, seen }, now);
+    }
+
+    // ---- sending ---------------------------------------------------------
+
+    /// Build the contents of a bundle for the given replicas, or for every
+    /// current member.
+    ///
+    /// It carries every op held that a target has not acknowledged, so a
+    /// bundle that never arrives is covered by the next one (§5.3).
+    pub fn bundle(&self, targets: Option<&BTreeSet<ReplicaId>>, now: u64) -> Bundle {
+        let all;
+        let targets = match targets {
+            Some(t) => t,
+            None => {
+                all = self.peers();
+                &all
+            }
+        };
+        let mut ops = Vec::new();
+        for (&author, held) in &self.log {
+            // A replica always has its own ops, so it never needs them back.
+            let start = targets
+                .iter()
+                .filter(|&&t| t != author)
+                .map(|t| self.known.get(t).map_or(0, |k| k.vector.get(author)))
+                .min();
+            let start = match start {
+                Some(s) => s,
+                // The author is the only target.
+                None if !targets.is_empty() => continue,
+                // Nobody known yet: send everything.
+                None => 0,
+            };
+            ops.extend(held.iter().skip(start as usize).map(|e| e.signed.clone()));
+        }
+        Bundle {
+            space: self.space,
+            sender: self.me,
+            created: now,
+            have: self.have(),
+            known: self.known.iter().map(|(&r, k)| (r, k.vector.clone())).collect(),
+            chains: self.receiving.iter().map(|(&r, c)| (r, c.generation)).collect(),
+            ops,
+        }
+    }
+
+    /// Everything held, for a device that is starting from nothing.
+    pub(crate) fn everything(&self, now: u64) -> Bundle {
+        let mut bundle = self.bundle(Some(&BTreeSet::new()), now);
+        bundle.ops = self.log.values().flatten().map(|e| e.signed.clone()).collect();
+        bundle
+    }
+
+    // ---- receiving -------------------------------------------------------
+
+    /// Merge the contents of a bundle. All or nothing: on error this replica
+    /// is unchanged. Receiving the same contents again changes nothing.
+    pub fn receive(&mut self, bundle: &Bundle) -> Result<Receipt, ReceiveError> {
+        if bundle.space != self.space {
+            return Err(ReceiveError::WrongSpace);
+        }
+        if bundle.sender == self.me {
+            return Err(ReceiveError::OwnBundle);
+        }
+        match self.sender_key(bundle.sender) {
+            Ok(_) => self.merge(bundle),
+            // A removed device is heard out in one case only: when what it
+            // brings shows that its removal does not stand (two devices
+            // removed each other, and this one had heard only one side).
+            Err(ReceiveError::Removed(r)) => {
+                let mut trial = self.clone();
+                let receipt = trial.merge(bundle).map_err(|_| ReceiveError::Removed(r))?;
+                trial.sender_key(r)?;
+                *self = trial;
+                Ok(receipt)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `receive` without the check that the sender is a member: a joining
+    /// device learns who the members are from the bundle itself.
+    pub(crate) fn merge(&mut self, bundle: &Bundle) -> Result<Receipt, ReceiveError> {
+        let mut next = self.clone();
+        let mut receipt = Receipt { sender: Some(bundle.sender), ..Receipt::default() };
+
+        // An op can only be checked once its author has been admitted, and
+        // the admission may be later in the same bundle. Go round until
+        // nothing more can be done.
+        let mut todo: Vec<&SignedOp> = bundle.ops.iter().collect();
+        loop {
+            let mut left = Vec::new();
+            for &signed in &todo {
+                match next.ingest(signed, true, &mut receipt)? {
+                    Ingest::UnknownAuthor => left.push(signed),
+                    Ingest::Duplicate => receipt.duplicates += 1,
+                    Ingest::Applied | Ingest::Parked => {}
+                }
+            }
+            let stuck = left.len() == todo.len();
+            todo = left;
+            if stuck || todo.is_empty() {
+                break;
+            }
+        }
+        receipt.unknown_author = todo.len() as u64;
+
+        let me = next.me;
+        let from = next.known.entry(bundle.sender).or_default();
+        from.vector.merge(&bundle.have);
+        from.heard = from.heard.max(Some(bundle.created));
+        for (&r, vector) in &bundle.known {
+            if r != me {
+                next.known.entry(r).or_default().vector.merge(vector);
+            }
+        }
+        // Taken as stated, not as a high-water mark: a peer that has dropped
+        // this replica's chain must be given the key again.
+        next.chain_seen.insert(bundle.sender, bundle.chains.get(&me).copied().unwrap_or(0));
+
+        next.drop_unadmitted();
+        let gone = |r: &Replica| -> BTreeSet<ReplicaId> {
+            r.state.replicas.iter().filter(|(_, i)| i.removed.is_some()).map(|(&id, _)| id).collect()
+        };
+        let (before, after) = (gone(self), gone(&next));
+        if after != before {
+            receipt.removed = after.difference(&before).copied().collect();
+            next.after_membership_change();
+        }
+        next.forget_old_box_keys();
+
+        receipt.waiting = next.pending.len() as u64;
+        // Judged against the newest report from the sender, so an old bundle
+        // arriving late does not make them look further behind than they are.
+        let theirs = next.known.get(&bundle.sender).map(|k| k.vector.clone()).unwrap_or_default();
+        receipt.sender_lacks = next
+            .have()
+            .iter()
+            .filter(|&(r, _)| r != bundle.sender)
+            .map(|(r, n)| n.saturating_sub(theirs.get(r)))
+            .sum();
+        *self = next;
+        Ok(receipt)
+    }
+
+    /// A newly learned removal can show that a device was admitted by
+    /// someone who no longer had the right. Its ops are then discarded, as
+    /// they would have been had the removal been known first.
+    fn drop_unadmitted(&mut self) {
+        let me = self.me;
+        let out: Vec<ReplicaId> =
+            self.log.keys().filter(|r| **r != me && !self.state.replicas.contains_key(r)).copied().collect();
+        if out.is_empty() {
+            return;
+        }
+        for r in &out {
+            self.log.remove(r);
+            self.receiving.remove(r);
+            self.chain_seen.remove(r);
+            self.known.remove(r);
+        }
+        self.pending.retain(|(r, _), _| !out.contains(r));
+        let mut state = State::default();
+        for entry in self.log.values().flatten() {
+            state.apply(&entry.op);
+        }
+        self.state = state;
+        // Their ops may have been what admitted someone else.
+        self.drop_unadmitted();
+    }
+
+    /// The set of removed devices changed: stop using their chains, and
+    /// start a new one of our own before sending anything else.
+    fn after_membership_change(&mut self) {
+        let current = self.peers();
+        self.receiving.retain(|r, _| current.contains(r));
+        self.chain_seen.retain(|r, _| current.contains(r));
+        self.rekey_due = true;
+    }
+
+    /// The key that must have signed this op, if its author was admitted.
+    fn author_key(&self, op: &Op) -> Option<PublicKey> {
+        if let Some((sign_key, _)) = self.keys(op.replica) {
+            return Some(sign_key);
+        }
+        // The founder's first op vouches for itself through the space id.
+        match &op.body {
+            OpBody::Genesis { sign_key, nonce, .. }
+                if op.seq == 1 && space_id(sign_key, nonce) == self.space =>
+            {
+                Some(*sign_key)
+            }
+            _ => None,
+        }
+    }
+
+    fn ingest(&mut self, signed: &SignedOp, verify: bool, receipt: &mut Receipt) -> Result<Ingest, ReceiveError> {
+        let op: Op = from_cbor(&signed.bytes.0)
+            .ok_or(ReceiveError::BadOp { replica: ReplicaId([0; 16]), seq: 0 })?;
+        let bad = ReceiveError::BadOp { replica: op.replica, seq: op.seq };
+        let clash = ReceiveError::Conflict { replica: op.replica, seq: op.seq };
+        if op.seq == 0 || op.lamport == 0 {
+            return Err(bad);
+        }
+        let held = self.level(op.replica);
+        if op.seq <= held {
+            return if self.log[&op.replica][op.seq as usize - 1].signed == *signed {
+                Ok(Ingest::Duplicate)
+            } else {
+                Err(clash)
+            };
+        }
+        if let Some(existing) = self.pending.get(&(op.replica, op.seq)) {
+            return if existing.signed == *signed { Ok(Ingest::Duplicate) } else { Err(clash) };
+        }
+        if verify {
+            let Some(key) = self.author_key(&op) else { return Ok(Ingest::UnknownAuthor) };
+            crypto::verify(&key.0, OP_DOMAIN, &[&self.space.0, &signed.bytes.0], &signed.sig.0)
+                .map_err(|_| ReceiveError::BadSignature { replica: op.replica, seq: op.seq })?;
+        }
+        let author = op.replica;
+        let entry = Entry { op, signed: signed.clone() };
+        if entry.op.seq > held + 1 {
+            self.pending.insert((author, entry.op.seq), entry);
+            return Ok(Ingest::Parked);
+        }
+        let mut seq = entry.op.seq;
+        self.append(entry)?;
+        *receipt.applied.entry(author).or_default() += 1;
+        // Release anything that was waiting for this op.
+        while let Some(waiting) = self.pending.remove(&(author, seq + 1)) {
+            self.append(waiting)?;
+            *receipt.applied.entry(author).or_default() += 1;
+            seq += 1;
+        }
+        Ok(Ingest::Applied)
+    }
+
+    /// Append the next op in an author's sequence.
+    fn append(&mut self, entry: Entry) -> Result<(), ReceiveError> {
+        let op = &entry.op;
+        let bad = ReceiveError::BadOp { replica: op.replica, seq: op.seq };
+        if self.log.get(&op.replica).and_then(|ops| ops.last()).is_some_and(|last| op.lamport <= last.op.lamport) {
+            return Err(bad);
+        }
+        // Only the founder's first op may be a founding op.
+        if let OpBody::Genesis { sign_key, nonce, .. } = &op.body {
+            if op.seq != 1 || space_id(sign_key, nonce) != self.space {
+                return Err(bad);
+            }
+        }
+        // Nobody may be re-admitted under a different identity.
+        let admits = match &op.body {
+            OpBody::Genesis { sign_key, .. } => Some((op.replica, *sign_key)),
+            OpBody::AddReplica { replica, sign_key, .. } => Some((*replica, *sign_key)),
+            _ => None,
+        };
+        if let Some((replica, sign_key)) = admits {
+            if self.keys(replica).is_some_and(|(held, _)| held != sign_key) {
+                return Err(ReceiveError::KeyMismatch(replica));
+            }
+        }
+        self.lamport = self.lamport.max(op.lamport);
+        self.state.apply(op);
+        self.log.entry(op.replica).or_default().push(entry);
+        Ok(())
+    }
+
+    // ---- status ----------------------------------------------------------
+
+    /// Highest level anyone has reported for a replica's own ops.
+    fn reported(&self, r: ReplicaId) -> u64 {
+        self.known.values().map(|k| k.vector.get(r)).max().unwrap_or(0).max(self.level(r))
+    }
+
+    pub fn status(&self) -> Vec<PeerStatus> {
+        let have = self.have();
+        let me = self.me;
+        self.peers()
+            .into_iter()
+            .map(|r| {
+                let empty = Known::default();
+                let k = self.known.get(&r).unwrap_or(&empty);
+                let (person, device) = self.label(r).unwrap_or(("?", "?"));
+                PeerStatus {
+                    replica: r,
+                    person: person.to_string(),
+                    device: device.to_string(),
+                    has_of_mine: k.vector.get(me),
+                    mine_total: self.level(me),
+                    behind: have
+                        .iter()
+                        .filter(|&(a, _)| a != r)
+                        .map(|(a, n)| n.saturating_sub(k.vector.get(a)))
+                        .sum(),
+                    have_of_theirs: self.level(r),
+                    theirs_reported: self.reported(r),
+                    heard: k.heard,
+                }
+            })
+            .collect()
+    }
+
+    // ---- persistence -----------------------------------------------------
+
+    /// Everything needed to restore this replica, private keys included.
+    /// Not encrypted: at-rest protection is the caller's job for now.
+    pub fn save(&self) -> Vec<u8> {
+        to_cbor(&Saved {
+            version: 2,
+            space: self.space,
+            me: self.me,
+            sign: self.sign.clone(),
+            boxk: self.boxk.clone(),
+            old_box: self.old_box.clone(),
+            log: self.log.values().flatten().map(|e| e.signed.clone()).collect(),
+            pending: self.pending.values().map(|e| e.signed.clone()).collect(),
+            known: self.known.clone(),
+            sending: self.sending.clone(),
+            receiving: self.receiving.clone(),
+            chain_seen: self.chain_seen.clone(),
+            rekey_due: self.rekey_due,
+        })
+    }
+
+    pub fn load(bytes: &[u8]) -> Option<Self> {
+        let saved: Saved = from_cbor(bytes)?;
+        if saved.version != 2 {
+            return None;
+        }
+        let mut r = Replica::blank(saved.space, saved.me, saved.sign, saved.boxk);
+        r.old_box = saved.old_box;
+        // Already verified when first received.
+        let mut scratch = Receipt::default();
+        for signed in saved.log.iter().chain(&saved.pending) {
+            r.ingest(signed, false, &mut scratch).ok()?;
+        }
+        r.known = saved.known;
+        r.sending = saved.sending;
+        r.receiving = saved.receiving;
+        r.chain_seen = saved.chain_seen;
+        r.rekey_due = saved.rekey_due;
+        Some(r)
+    }
+}

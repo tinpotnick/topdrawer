@@ -1,0 +1,14 @@
+target/
+node_modules/
+.gradle/
+build/
+*.apk
+*.aab
+local.properties
+.idea/
+# demo devices made with td -C <dir>
+topdrawer.json
+topdrawer.db
+joining.db
+*.topdrawer
+!spike/test.topdrawer

@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["core", "cli"]
+exclude = ["spike"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+# Crypto is unusably slow unoptimised; optimise dependencies even in dev and
+# test builds, and the core itself a little.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.topdrawer-core]
+opt-level = 1

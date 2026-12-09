@@ -1,0 +1,89 @@
+use crate::ids::Blob;
+use crate::{ItemId, LevelVector, PersonId, PublicKey, ReplicaId, Signature};
+use serde::{Deserialize, Serialize};
+
+/// Orders writes: higher lamport wins, replica id breaks ties.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+pub struct Stamp {
+    pub lamport: u64,
+    pub replica: ReplicaId,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Value {
+    Text(String),
+    /// Masked in the UI, never shown in notifications.
+    Secret(String),
+    /// ISO date, `YYYY-MM-DD`.
+    Date(String),
+    Int(i64),
+    Url(String),
+}
+
+impl Value {
+    pub fn is_secret(&self) -> bool {
+        matches!(self, Value::Secret(_))
+    }
+
+    pub fn display(&self) -> String {
+        match self {
+            Value::Text(s) | Value::Secret(s) | Value::Date(s) | Value::Url(s) => s.clone(),
+            Value::Int(n) => n.to_string(),
+        }
+    }
+}
+
+/// One atomic change, authored by one replica (SPEC.md §4.2).
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Op {
+    pub replica: ReplicaId,
+    /// The author's own counter in this space: 1, 2, 3… with no gaps.
+    pub seq: u64,
+    /// One more than the highest lamport the author had seen.
+    pub lamport: u64,
+    /// Author's clock, unix milliseconds. Display only.
+    pub wall: u64,
+    pub body: OpBody,
+}
+
+impl Op {
+    pub fn stamp(&self) -> Stamp {
+        Stamp { lamport: self.lamport, replica: self.replica }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpBody {
+    /// Set a field, creating the item if need be. `prev` lists the writes to
+    /// this field the author could see and is replacing; a write nobody has
+    /// replaced is a concurrent edit.
+    SetField { item: ItemId, field: String, value: Value, prev: Vec<Stamp> },
+    DelField { item: ItemId, field: String, prev: Vec<Stamp> },
+    SetType { item: ItemId, item_type: String },
+    /// Delete an item. `seen` is everything the author held at the time, so
+    /// an edit they had not seen brings the item back.
+    DelItem { item: ItemId, seen: LevelVector },
+    /// The founder's first op. Self-certifying: the space id is a hash of
+    /// `sign_key` and `nonce`, so anyone who knows the space id can check it.
+    Genesis { sign_key: PublicKey, box_key: PublicKey, nonce: [u8; 16], person: PersonId, name: String, device: String },
+    /// An existing member admits a new replica. `name` names the person if
+    /// they are new to the space.
+    AddReplica { replica: ReplicaId, sign_key: PublicKey, box_key: PublicKey, person: PersonId, name: String, device: String },
+    /// A member removes a replica. `upto` is how many of that replica's ops
+    /// the author held: its later admissions and removals do not count.
+    DelReplica { replica: ReplicaId, upto: u64 },
+    /// The author replaces its own box key.
+    SetBoxKey { box_key: PublicKey },
+    /// Rename a person.
+    SetPerson { person: PersonId, name: String },
+}
+
+/// An op exactly as its author encoded it, with the author's signature over
+/// those bytes. Kept and forwarded verbatim, never re-encoded.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct SignedOp {
+    pub bytes: Blob,
+    pub sig: Signature,
+}

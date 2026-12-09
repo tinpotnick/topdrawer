@@ -1,0 +1,761 @@
+# Top Drawer — zero-hosting shared personal information manager
+
+Status: draft 0.7 (2026-12-09). Everything here is open to change.
+
+## 1. The idea
+
+Two (or a few) people keep a small, private, structured dataset in sync on their
+phones — insurance policies and renewal dates, logins, documents, personal
+details — with **no server at all**. Sync happens by sharing a file through
+whatever the people already use: WhatsApp, email, Signal, AirDrop, a USB stick.
+
+- **Send**: tap *Sync* → the app builds a *bundle* file → the OS share sheet
+  opens → pick a chat/contact.
+- **Receive**: tap the file in the chat → *Open with Top Drawer* → the app merges it.
+
+The transport is treated as a dumb, untrusted, unreliable pipe. All correctness
+and all security live in the bundle format and the merge rules.
+
+Every bundle carries the sender's *levels*: "I have Bob's changes up to 42 and
+Bobbette's up to 17". Those double as acknowledgements, so each side can see how
+far behind the other is, and what needs sending next.
+
+## 2. Goals and non-goals
+
+Goals
+
+- G1. No hosted component at runtime. No accounts, no relay, no push service.
+- G2. Works over any transport that can move a file (and, for small bundles,
+  any transport that can move text).
+- G3. Tolerates loss, duplication, reordering and long delays (weeks).
+- G4. End-to-end encrypted and authenticated; the transport learns nothing
+  useful and cannot forge or alter changes.
+- G5. Each party can always see sync state: what they hold, what the other is
+  known to hold, how stale that knowledge is.
+- G6. Shared spaces *and* private spaces in the same app (my own passwords;
+  our household policies).
+- G7. The protocol is specified independently of the app, with test vectors,
+  so there can be more than one implementation.
+
+Non-goals (v1)
+
+- Real-time collaboration, or automatic background sync. A human moves the file.
+- Large groups. Designed for 2 people / 2–6 devices; should not break at ~10.
+- Defending against a malicious *member*. Members are a trusting household.
+  We defend against the transport and against outsiders.
+- Browser autofill integration (later, platform-specific).
+
+## 3. Concepts
+
+| Term | Meaning |
+|---|---|
+| **Space** | A dataset with a fixed set of members. A user has several: e.g. "Mine" (only my devices) and "Home" (me + partner). Sync state is per space. |
+| **Replica** | One install of the app on one device, within one space. Has its own id and signing key. Bob's phone and Bob's tablet are two replicas. |
+| **Person** | Who a replica belongs to: a random id plus a name ("Bob"). Part of the protocol, so status can be shown per person *and* per device. Bob's phone and tablet edit independently and are tracked separately. |
+| **Op** | One atomic change (set a field, delete an item, add a member…), authored and signed by one replica. |
+| **Seq** | Each replica numbers its own ops in a space 1, 2, 3… with no gaps. An op's id is `(replica, seq)`. |
+| **Level vector** | Map `replica → highest seq held contiguously`. "What I have." |
+| **Bundle** | The file that travels. Encrypted. Contains the sender's level vector plus zero or more ops and blobs. |
+| **Blob** | Attachment content (PDF of a policy, a photo), addressed by hash. |
+
+## 4. Data model
+
+### 4.1 Items
+
+An item is `{ id, type, fields{}, attachments[] }`. `id` is random 128-bit,
+chosen by the creating replica. `type` selects a template; it does not restrict
+which fields may exist (unknown fields are preserved and shown generically, so
+old app versions never destroy new data).
+
+Starter types:
+
+- `policy` — provider, policy number, what it covers, start, **renewal date**,
+  premium, contact number, notes. (Insurance, MOT, TV licence, passport expiry…)
+- `login` — title, url, username, password, TOTP secret, notes.
+- `identity` — passport / NI / driving licence numbers, etc.
+- `document` — title + attachment(s).
+- `note` — free text.
+
+Field values are typed: `text`, `secret` (masked in UI, never in notifications),
+`date`, `number`, `money`, `url`, `blobref`.
+
+Reminders are **derived locally** from `date` fields plus a per-field
+`remind` rule (e.g. 30 and 7 days before). Each device schedules its own local
+notifications; nothing needs a server.
+
+### 4.2 Ops
+
+Replicas never send each other "the current record". They send the **changes**
+they made, one at a time, like lines in a diary. Each line is an *op*.
+Everyone who holds the same set of ops computes the same data from them.
+
+Example — Bob's phone records a new car insurance renewal date:
+
+```
+replica : Bob's phone
+seq     : 42                  ← Bob's phone's 42nd change in this space
+lamport : 107
+wall    : 2026-12-08 14:03
+body    : SetField { item: <car insurance>, field: "renewal", value: 2027-03-01,
+                     prev: [<the write this replaces>] }
+sig     : <Bob's phone's signature>
+```
+
+- `replica` + `seq` is the op's identity, and `seq` is the "update id" from the
+  original idea. Holding Bob's phone's ops 1…42 with none missing is what "I am
+  at level 42 of Bob's phone" means.
+- `lamport` answers "which of two edits to the same field is later?" without
+  trusting phone clocks. Every new op takes a number one higher than the
+  highest the author has seen anywhere. If Bobbette edits *after* receiving
+  Bob's op, hers is numbered higher and wins. If they edit without having seen
+  each other's, the higher number (replica id on a tie) wins and the loser is
+  kept and flagged (§4.3).
+- `prev` on a field write lists the earlier writes to that field the author
+  could see. That is what separates "Bobbette changed it after seeing Bob's
+  value" (an ordinary overwrite) from "they both changed it without seeing
+  each other's" (a conflict).
+- `wall` is the real time, shown to humans only.
+- `sig` proves which replica wrote the op, even when a different replica
+  passes it on (§7.6).
+
+```
+Op {
+  replica   : ReplicaId     // author
+  seq       : uint          // author's counter in this space, gap-free
+  lamport   : uint          // 1 + max lamport the author had seen
+  wall      : timestamp     // author's clock; display only, never for ordering
+  body      : one of
+      SetField   { item, field, value, prev[] }  // also creates the item implicitly
+      DelField   { item, field, prev[] }
+      SetType    { item, type }
+      DelItem    { item, seen }              // seen = author's level vector at the time
+      AddBlobRef { item, hash, name, size, mime }
+      DelBlobRef { item, hash }
+      Genesis    { signKey, boxKey, nonce, person, name, device }    // founder's first op
+      AddReplica { replica, signKey, boxKey, person, name, device }  // a member admits a newcomer
+      DelReplica { replica, upto }           // a member removes a device, §7.5
+      SetPerson  { person, name }            // rename a person
+      SetBoxKey  { boxKey }                  // author's new receiving key, §7.2
+}
+
+SignedOp { bytes, sig }
+```
+
+An op is encoded once, by its author, as CBOR. The signature is Ed25519 over
+the label `topdrawer/v1/op`, the space id and those exact bytes. Everyone
+else stores and forwards `bytes` and `sig` untouched and never re-encodes, so
+no canonical encoding is needed.
+
+**Who may write.** An op is accepted only if its author has been admitted:
+
+- The founder admits itself with `Genesis` as its op 1. This is checkable by
+  anyone who knows the space id, because the space id *is* a hash of the
+  founder's signing key and the nonce (§7.2).
+- Everyone else is admitted by an `AddReplica` authored by an existing member.
+- An op whose author has not been admitted yet is set aside and not
+  acknowledged, so it is offered again later, by which time the admission
+  has usually arrived.
+- Nobody can be admitted a second time under a different signing key.
+- `person` is a random id. Two devices admitted with the same id belong to
+  the same person; `name` is used only when the id is new. A person's name is
+  the newest `SetPerson`, if any.
+
+**Who is a member.** Membership is worked out from all the `Genesis`,
+`AddReplica` and `DelReplica` ops held, and comes out the same whatever order
+they arrived in:
+
+- An admission or removal *counts* when its author was validly admitted and
+  no removal that counts was made of that author with an `upto` below the
+  op's `seq`. `upto` is how many of the target's ops the remover held. So
+  once a device is removed, nothing it does about membership afterwards
+  counts, whatever clock values it claims.
+- Two devices that remove each other without having seen the other's removal
+  each cancel the other under that rule, so one must give way: the removal by
+  the device that has been in the space longest stands (founder first, then
+  by the stamp of the admission).
+- The first admission of a replica that counts describes it, and a removed
+  replica is never re-admitted.
+- Any member may remove any other device. A device cannot remove itself.
+- If a newly learned removal shows that a device was admitted by someone who
+  no longer had the right, that device is no longer a member and its ops are
+  discarded, exactly as if the removal had been known first.
+- Ordinary changes (fields, items) written by a device that was validly
+  admitted are kept whenever they arrive, including after its removal. In
+  practice they stop arriving, because members who know of the removal refuse
+  its bundles (§7.5).
+
+### 4.3 Merge rules
+
+The state is a deterministic function of the *set* of ops held, regardless of
+arrival order (a CRDT):
+
+- Each `(item, field)` keeps every write it has received. The value is the
+  write with the highest `(lamport, replica)`, compared lexicographically.
+  Wall clocks are not used.
+- A write is *replaced* once another write names it in `prev`. Writes nobody
+  has replaced are the field's *heads*. More than one head means concurrent
+  edits: the highest is the value, the others are conflicts. A later write,
+  made having seen them all, names them all in `prev` and settles it.
+- An item is deleted when at least one `DelItem` exists and every op that
+  wrote to the item is covered by some deleter's `seen` vector. An edit no
+  deleter had seen therefore brings the item back, with all its fields: an
+  edit is never lost. The deletion stays visible in history.
+- Attachment refs are an add-wins set.
+- The **losing value of a concurrent write is kept** and flagged. For a password manager, silently discarding one of two concurrent
+  password edits is unacceptable; the UI shows "also set to … by Bobbette's
+  phone on 3 Dec".
+- Ops from one author are applied strictly in `seq` order. An op whose
+  predecessor is missing is held in a pending area, not applied. This is what
+  makes a single number per author a complete description of what you hold.
+
+### 4.4 Local storage
+
+Two kinds of data with opposite needs:
+
+- **Protocol bookkeeping** — op log, level vectors, ratchet keys, pending ops.
+  Fixed shape, and it must change *atomically*: a bundle is applied completely
+  or not at all, and a ratchet key must never be advanced without the matching
+  data being saved (or the reverse).
+- **Item content** — deliberately schemaless (§4.1).
+
+So: a transactional embedded database for the bookkeeping, with item content
+stored in it as documents. Recommended: SQLite, with a handful of fixed tables
+and the flexible parts as JSON/CBOR columns. Loose JSON files are ruled out by
+the atomicity requirement, not by the data's shape.
+
+| Store | Key | Value |
+|---|---|---|
+| `ops` | (space, replica, seq) | signed op bytes, exactly as received |
+| `pending` | (space, replica, seq) | ops waiting for a predecessor |
+| `items` | (space, item) | materialised document: fields, stamps, history |
+| `levels` | (space, about, replica) | `have` and every `known[r]`, with timestamps |
+| `replicas` | (space, replica) | keys, person, removed-at |
+| `chains` | (space, replica) | ratchet state, §7.3 |
+| `blobs` | hash | bytes (or a file path) |
+| `spaces` | space | name, own replica id, base snapshot, last backup |
+
+`items` is a cache: it can always be rebuilt from the base snapshot plus `ops`.
+The core library talks to storage through a small interface (get/put/range
+within a transaction), so the same core runs on SQLite in the app and on an
+in-memory map in tests. The whole store is encrypted at rest.
+
+### 4.5 Moving items between spaces
+
+An item lives in exactly one space: it is private or shared, never both. Moving
+is a local, single-transaction pair of changes: the item is created in the
+destination space (new item id, current values and attachments, no history)
+and deleted in the source space.
+
+Moving out of a shared space cannot make the other members forget what they
+already saw; the UI says so, as it does for removal (§7.5).
+
+## 5. Sync protocol
+
+### 5.1 State each replica keeps (per space)
+
+- `have` — its own level vector.
+- `known[r]` — for every other replica `r`, the newest level vector `r` has
+  reported, and when that report was made/received. Vectors only ever grow, so
+  merging two reports is a pointwise max.
+- the op log (until compacted, §5.6), pending ops, blobs.
+
+### 5.2 Bundle contents (plaintext, before encryption)
+
+```
+Bundle {
+  sender   : ReplicaId
+  created  : timestamp
+  have     : LevelVector                  // the acknowledgement
+  known    : { ReplicaId → LevelVector }  // gossip of what sender believes others hold
+  chains   : { ReplicaId → generation }   // which ratchet chains the sender holds, §7.3
+  ops      : [Op]                         // may be empty → pure ack
+  blobs    : [ { hash, bytes } ]          // optional
+  wants    : [ hash ]                     // blobs the sender lacks
+  snapshot : optional (see §5.6)
+  sig      : sender's Ed25519 over header + everything above
+}
+```
+
+A bundle is not addressed. Any member of the space can open any bundle, so one
+bundle dropped in a family group chat updates everyone.
+
+### 5.3 Building a bundle
+
+Target is a replica `R`, a person, or "everyone". Include every op `o` held
+where `o.seq > known[R][o.replica]` (for several targets, the pointwise minimum
+of their known vectors).
+
+Consequences, all intended:
+
+- Selection is based on what the recipient has **acknowledged**, not on what
+  was previously sent. A bundle that got lost is simply covered by the next one.
+  Nothing needs a retry mechanism.
+- Ops by third replicas are relayed. Bob's tablet can reach Bobbette's phone via
+  Bob's phone. Safe because each op carries its author's signature.
+- If nothing is outstanding the bundle is a pure ack, a few hundred bytes.
+- The cost: until an acknowledgement comes back, each new bundle repeats the
+  previous one's ops plus whatever is new. Ops are small and the bundle is
+  compressed, so this is cheap; the incentive to reply with an ack is built in.
+  Attachments are the exception and are handled separately (§5.7).
+
+### 5.4 Receiving a bundle
+
+1. Decrypt and verify (§7). Reject on failure; nothing is partially applied.
+   A bundle older than the newest already opened from that sender can no
+   longer be decrypted (§7.3). It is reported as "already superseded" and
+   ignored; anything it carried that is still unacknowledged will be resent.
+2. For each op: verify the author signature; discard if already held
+   (duplicates are harmless); apply if next-in-sequence; otherwise park as
+   pending. Re-scan pending after each apply.
+3. `known[sender] = max(known[sender], bundle.have)`; merge `bundle.known`
+   likewise for other replicas.
+4. Store blobs whose hash is referenced; note `wants`.
+5. Report to the user: "3 changes from Bobbette. She has all of yours." /
+   "She is 2 behind — send?" If the incoming `have` shows the sender lacks ops
+   we hold, or we just received new ops, offer a one-tap reply bundle.
+
+Receiving the same bundle twice, or an old bundle after a newer one, is a no-op.
+
+### 5.5 What the user sees
+
+Per space, grouped by person, one line per device:
+
+```
+Bobbette                                   3 changes not yet seen by her
+  Phone    has yours up to 39 of 42        last heard 3 Dec
+           you have hers up to 17          (complete as far as you know)
+Bob (you)
+  Tablet   has yours up to 42 of 42        last heard 6 Dec
+           you have its up to 5
+```
+
+Sending "to Bobbette" targets all of her devices at once (§5.3).
+
+Plus: a badge on *Sync* when anyone is known to be behind; a warning when
+pending ops exist ("changes 5–6 from Bob's tablet are missing; ask for a
+sync"); a gentle nudge if unacknowledged changes are older than N days.
+
+Note the inherent limit: you can only know the other side is ahead of you once
+*something* from them arrives. "Complete as far as you know" is the honest
+wording.
+
+### 5.6 Snapshots and compaction
+
+- **Snapshot**: full materialised state at level vector `V` (items, winning
+  values with their `(lamport, replica)` stamps, tombstones, member list). Used
+  to bring in a new replica or one too far behind for the retained log.
+  A bundle may carry a snapshot plus the ops after `V`.
+- **Compaction**: an op is *stable* once every member replica is known to hold
+  it (pointwise min over `have` and all `known[r]`). Stable ops may be folded
+  into the base snapshot and dropped. Tombstones can be purged when stable.
+- A replica that has gone silent blocks compaction. That is fine at this scale;
+  the remedy is removing the dead replica (§7.5).
+- A snapshot is vouched for by its sender only, not by each original author.
+  Acceptable under the trusting-household assumption; flagged as a known
+  weakening.
+
+### 5.7 Blobs
+
+Ops reference blobs by SHA-256. Blob bytes travel in bundles but are decoupled
+from op sync: a sender may omit them (size cap per transport, user choice) and
+the receiver lists them in `wants` in its next bundle. Large blobs may be split
+across several bundle files; each part is self-describing.
+
+## 6. Bundle file format
+
+```
+magic       4   "TDR1"
+version     1   = 1
+space hint  8   first 8 bytes of SHA-256("topdrawer/v1/space-hint\0" ‖ spaceId)
+sender      16  replica id — selects the key chain
+generation  4   which of the sender's chains (§7.3)        big-endian
+counter     4   position on that chain = bundle number      big-endian
+nonce       24
+key count   2                                               big-endian
+keys        per entry: recipient 16, length 2, sealed chain key (§7.3)
+body        XChaCha20-Poly1305( signature 64 ‖ DEFLATE( CBOR(Bundle) ) )
+```
+
+- Everything before the body is the *header*. It is the associated data of
+  the encryption and is covered by the sender's signature, so no byte of the
+  file can be altered undetected.
+- The signature is the sender's Ed25519 over the label `topdrawer/v1/bundle`,
+  the header, and the uncompressed CBOR body.
+- Compression is raw DEFLATE rather than zstd: a pure-Rust implementation
+  keeps the core free of C dependencies, which matters for the phone builds.
+- File name: `sync-<date>.topdrawer`. No names, no space title in the clear.
+- **Text form**: the same bytes, base64url without padding, as
+  `topdrawer:1:<base64url>`, for transports that only carry text, for pasting,
+  and as a QR code when small enough. A pure acknowledgement is about 250
+  bytes once keys have been exchanged.
+- Never embed in an image: messengers recompress pictures. Always send as a
+  document/file.
+
+## 7. Security
+
+### 7.1 Threat model
+
+- The transport and its operator see only ciphertext, sizes and timing.
+- Bundles live forever in chat histories and mailboxes, and may be backed up to
+  third-party clouds. Assume every bundle ever sent is eventually available to
+  an attacker.
+- A lost/stolen locked phone must not reveal data.
+- Members are trusted. A member can lie, replay, or leak; we do not defend.
+
+### 7.2 Keys
+
+- **Signing key** (Ed25519), one per replica, long-lived. This *is* the
+  replica's identity. It signs ops and bundles and is never used to encrypt.
+- **Box key** (X25519), one per replica, rotating. Used only to receive sealed
+  chain keys. A replica announces a new one with a `SetBoxKey` op, at the
+  same time as each periodic change of its sending chain (§7.3). It keeps the
+  old private half, to open keys sealed before the others heard, until every
+  member has acknowledged that op; then it is destroyed.
+- **Sending chain**, one per replica per space: the ratchet (§7.3).
+- There is no space-wide key.
+- **Space id** = first 16 bytes of SHA-256(`topdrawer/v1/space\0` ‖ founder's
+  signing key ‖ a random 16-byte nonce). The founder's identity is therefore
+  built into the space id, and a replica that joined through any member can
+  verify the founder without ever having met it.
+- Private keys live in the platform keystore where possible. The local
+  database is encrypted at rest; unlock by biometrics/PIN.
+
+### 7.3 Ratchet (forward secrecy)
+
+Each replica owns a *sending chain*; every other member holds a copy of it.
+
+```
+bundleKey[n]   = HKDF-SHA256(chainKey[n], info "topdrawer/v1/bundle")
+chainKey[n+1]  = HKDF-SHA256(chainKey[n], info "topdrawer/v1/chain")   then chainKey[n] is deleted
+```
+
+- **Sending**: encrypt bundle number `n` with `bundleKey[n]`, step the chain,
+  delete the old key. The step is committed to storage *before* the file is
+  handed to the share sheet.
+- **Receiving** a bundle with counter `n` from sender `S`, holding `S`'s chain
+  at position `p`:
+  - `n ≥ p`: step forward to `n` (bounded, e.g. at most 10,000 steps), decrypt,
+    and on success keep `chainKey[n+1]` only. Keys for skipped bundles are not
+    retained.
+  - `n < p`: the key is gone. The bundle is "already superseded". This is
+    harmless by design: senders resend whatever has not been acknowledged
+    (§5.3), so lost and late bundles never need to be readable.
+- Effect: keys taken from a device open nothing sent before that device's
+  current chain positions. Old files in chat histories become permanently
+  unreadable to everyone, members included.
+
+**Starting a new chain (rekey).** A replica picks a fresh random chain key,
+increments `generation`, and puts the new key in the bundle header's key list (§6),
+sealed separately to each member's current box key. It repeats the
+entry for a member until that member's `chains` report shows the new
+generation. A rekey happens:
+
+- when a replica joins (its first chain),
+- when any replica is removed (every remaining replica rekeys, §7.5),
+- periodically, so that a thief who copied keys once is eventually locked out
+  again: on the first bundle sent once the current chain is 30 days old or has
+  carried 100 bundles, whichever comes first.
+
+**Sealing a chain key.** A fresh X25519 key pair is made for each entry.
+The shared secret with the recipient's box key goes through HKDF (salt: both
+public keys; info `topdrawer/v1/seal`) to key XChaCha20-Poly1305. Space,
+sender, recipient, generation and counter are bound in as associated data. An
+entry is `ephemeral public key 32 ‖ nonce 24 ‖ ciphertext`. Anyone can make
+such an entry, so a received chain key is trusted only once the bundle it
+unlocks has passed the sender's signature check.
+
+A receiver keeps one position per sender: the newest generation. A bundle on
+a chain the receiver has no key for is refused with "no key"; the sender keeps
+attaching the key until the receiver reports having it, so asking for a newer
+bundle resolves it.
+
+### 7.4 Pairing — QR only
+
+Adding a replica needs the two devices in the same room. Scanning a code off
+the other person's screen is what proves whose key it is; there is no remote
+introduction.
+
+1. **Joiner shows a QR, the *invite*** (`tdjoin:1:…`): its replica id, signing
+   public key, first box key, a one-time *pairing* box key, and the person and
+   device names it suggests.
+2. **Member scans it**, says whether this is a new person or another device
+   of someone already in the space, and authors `AddReplica`.
+3. **Member shows a QR, its *card*** (`tdcard:1:…`): space id, its replica id
+   and signing public key. Joiner scans it.
+4. **Member sends the welcome** as a file over any transport: sealed to the
+   pairing key, signed by the member. It contains every op the member holds
+   (a snapshot, once those exist) and where every member's key chain has got
+   to, the member's own included.
+5. **Joiner opens it.** It checks the signature against the key scanned in
+   step 3, replays the ops, and insists that the history is complete, that it
+   leads from the founder (verified through the space id) to the scanned
+   member under the scanned key, and that it shows this device admitted. It
+   then destroys the pairing private key and sends its first bundle, which
+   carries its chain key for everyone.
+
+The welcome file is useless to anyone else: it only opens with a key that
+existed for a few minutes on the joiner's phone. Adding your own second device
+is the same flow. Members not in the room learn of the newcomer through the
+relayed `AddReplica` op, after which they can open its bundles. Because the
+welcome passes on the other members' chain positions, the newcomer can open
+their bundles straight away, even ones made before they had heard of it.
+
+Admitting the same invite twice is harmless and produces a fresh welcome, in
+case the first went astray.
+
+**Welcome file.** Magic `TDW1`, version, space hint 8, sender 16, recipient
+16; then a sealed box (§7.3) to the pairing key, with that header bound in,
+of: signature 64 ‖ DEFLATE(CBOR(ops and levels, chain positions)). The
+signature is Ed25519 over `topdrawer/v1/welcome`, the header and the
+uncompressed contents.
+
+### 7.5 Removal
+
+Any member can remove any other device with `DelReplica` (rules in §4.2).
+
+- The remover, and every member as it learns of the removal, starts a new
+  sending chain before sending anything else and gives the key only to the
+  remaining members. The removed device can therefore read nothing sent by a
+  member who knows.
+- Members who know refuse the removed device's bundles. A change it made
+  that reaches a member who has *not* yet heard is kept and passed on like
+  any other; nothing it wrote while a member is lost.
+- One exception to refusing: a bundle from a device believed removed is
+  examined, and accepted only if what it carries shows the removal does not
+  stand (two devices removed each other and this member had heard one side).
+- The removed device keeps everything it already had — the UI must say so
+  ("change any passwords it could see"). It is not told it was removed; it
+  simply stops being able to open anything.
+- A device admitted by a device that was, at that moment, already being
+  removed elsewhere does not get in. Pair it again with a current member.
+
+### 7.6 Why sign as well as encrypt
+
+Encryption and signing answer different questions.
+
+- Being able to **decrypt** a bundle shows only that it was made by *someone
+  holding that chain key* — and every member holds a copy of every chain. It
+  cannot tell Bob's phone from Bobbette's, or from a removed replica that still
+  remembers an old key. (Encrypting to a public key says even less: anyone can
+  do that.)
+- A **signature** can only be made by the one replica holding that private
+  key.
+
+Signatures are therefore what make these safe: relaying ops written by a third
+replica; the "changed by" shown in history; rejecting forgeries by a removed
+replica; and trusting the welcome bundle during pairing. Every op is signed by
+its author and every bundle by its sender, inside the encryption so the
+transport cannot see who signed.
+
+### 7.7 Known limits (stated honestly)
+
+- This is standard parts (hash ratchet, sealed boxes, sender chains as used for
+  group messaging) in a new arrangement. It has had **no independent review**
+  and must get one before holding real passwords.
+- A replica that has not opened recent bundles still holds the keys for them.
+  Forward secrecy reaches back only as far as each device has caught up.
+- A sealed chain key is exposed until the box key it was sealed to is rotated
+  out and deleted.
+- Backups (§8) are not forward secret; that is what a backup is.
+- Metadata: size, timing, sender id and bundle counter are visible, and
+  `spaceHint` links bundles of the same space.
+- Removal is aimed at a lost or retired device, or one whose thief cannot use
+  the app. It does not settle a fight: if a removed device still under
+  someone's control removes its remover without acknowledging its own
+  removal, the older of the two devices wins. A stolen, *unlocked* device
+  that has been in the space longer than the device trying to remove it can
+  therefore hold its place. The members will see what happened; the answer
+  is a new space.
+- Until a member hears of a removal, it still sends to the removed device.
+- No recovery authority. See §8.
+
+## 8. Backup and recovery
+
+With the ratchet, old bundles in a chat history are unreadable, so message
+history is **not** a backup. Recovery comes from exactly two places.
+
+### 8.1 Another replica
+
+For a shared space this is the normal route. Lost phone: install, pair by QR
+with any surviving member, receive a snapshot, remove the old replica.
+
+### 8.2 Backup file
+
+An explicit, first-class feature, per space.
+
+- **Contents**: a snapshot — items, history, blobs, member labels — at the
+  current level vector. No private keys, no ratchet state.
+- **Encryption**: under a *recovery phrase* of five random words, generated by
+  the app (never chosen by the user) from a 7,776-word list, stretched with
+  Argon2id at heavy settings (target: about a second and 256 MB on a phone).
+  Shown once to write down, and re-enterable to check it was recorded. The
+  derived key is kept in the keystore, so making a backup needs no typing;
+  the phrase is typed only on restore.
+  - Why app-generated: the strength comes entirely from the words being
+    random. Four random words is about 52 bits, five about 65.
+  - Why the slow stretch: a backup file in a cloud drive can be guessed at
+    offline, without limit. Argon2id is what makes each guess expensive.
+  - Four words would be defensible with the stretch; five is the default for
+    margin, since the phrase is only typed when restoring.
+- **Destination**: the share sheet / file save — cloud drive, email to self,
+  USB. Wherever the user likes; the file is safe to store anywhere.
+- **Knowing where the latest is**: the app records, per space, when the last
+  backup was made, to what destination label, and at what level vector, and
+  shows "Backup: 3 Dec to Google Drive — 12 changes behind". It nags when the
+  backup is more than N changes or N days stale, and always after a new secret
+  is added. The file name carries date and a short level fingerprint so two
+  backup files can be compared at a glance.
+- **Restore always creates a new space** seeded from the snapshot, with this
+  device as its first replica. It never resumes an old replica identity:
+  reusing sequence numbers or rewinding a ratchet would corrupt the others. If
+  any other member still has the space, pair with them instead — they are more
+  up to date than any backup.
+
+Replica ids are never reused.
+
+### 8.3 Backup held by a friend (proposed, not built)
+
+A private space has no other member, so 8.1 does not cover it; a friend can
+hold its backup file instead. No new cryptography: the file is the 8.2 backup
+file, which the holder cannot read.
+
+- **By hand**: share the backup file to the friend like any other file. Works
+  as soon as 8.2 exists.
+- **Built in**: a member of a shared space can be named *keeper* of one of my
+  private spaces. Fresh backup files then travel inside the ordinary bundles
+  to them; their app keeps only the newest, shows "Holding Bob's backup, 3
+  Dec", and offers "send it back". My app shows which backup the keeper has
+  acknowledged, the same way it shows sync levels.
+- **Limits**: the keeper sees the size and timing of my backups, and can guess
+  at the phrase offline for as long as they like, so the phrase must be
+  strong (this is an argument for five words). A keeper who leaves the space
+  or loses their phone takes the copy with them, so it is a second copy, not
+  the only one.
+- **Not the same as** splitting the recovery key among friends so that they
+  can jointly restore it. That protects against forgetting the phrase, which
+  this does not.
+
+### 8.4 Emergency sheet (proposed, not built)
+
+A page to print and keep with the passports: the recovery phrase as words and
+as a QR code, the space name, the date, and where the backup file is kept
+(the keeper's name, or the drive). Scanning the QR on a fresh install, then
+opening the backup file, restores everything.
+
+It is one more thing that must not be lost or seen, and that is the point: one
+piece of paper to guard is easier than remembering a phrase used once in ten
+years. The app only ever shows or prints it on request, behind the unlock, and
+never includes it in a bundle or a backup.
+
+## 9. Platform and "zero hosting" reality check
+
+**Decided: a native cross-platform app.** A PWA needs its files hosted
+somewhere, which is against the point, and cannot receive a shared file on iOS.
+
+The protocol does not care; the app does. Needs: appear in the share sheet as
+a source, register as *Open with* handler for the bundle file, local
+notifications, secure key storage, camera for QR.
+
+**Decided: Tauri, with the protocol core written in Rust.**
+
+- One Rust core crate holds everything in §4–§8: ops, merge, bundles, ratchet,
+  pairing, backup, storage. It has no UI and no platform dependencies.
+- The same crate builds into the CLI reference implementation, the test
+  harness, and the Tauri app (Android, iOS, and desktop as a bonus).
+- Key material stays in Rust and is wiped on drop; it never enters the
+  webview. The web UI sees decrypted item content only, through Tauri commands.
+- The web layer is UI only.
+
+Risk: Tauri's mobile side is younger than its desktop side, and registering a
+custom file type for *Open with* on Android and iOS may need hand-written
+Kotlin/Swift plugin code. The transport spike (§10 step 2) is done in Tauri to
+find out. Fallback if it proves unworkable: keep the Rust core, swap the shell.
+
+| Option | Open-with / share-in | Hosting | Notes |
+|---|---|---|---|
+| Native / cross-platform app (Kotlin, Swift, Flutter, Capacitor…) | Yes on both platforms | None at runtime; distribution via stores or a sideloaded APK | Best fit. Store listing is "hosting" only in the loosest sense. |
+| Installed PWA | Android: Web Share Target. iOS: no way to receive a shared file | Static files must live somewhere (free static hosting) | Cheapest to build; iOS receive falls back to a manual file picker or paste of the text form. |
+| Single self-contained HTML file passed around | Manual file picker only | Truly none | Fun purist option; weak storage and no notifications. |
+
+Test results so far:
+
+- 2026-12-08, WhatsApp, Android (older phone), sent as a document, there and
+  back: bytes identical (SHA-256 match), file name and `.topdrawer` extension
+  preserved. Tapping the file offered an *Open with* chooser listing three
+  unrelated apps, so the phone is treating it as a generic file — the app
+  will have to register for generic types and check the magic bytes.
+
+- 2026-12-08, Tauri spike app (`spike/`), same Android phone: the app
+  appeared under *Open with* and read a `.topdrawer` file in full when opened
+  from WhatsApp and from Slack; sharing a file out of the app to Slack worked.
+  The inline Kotlin plugin approach works. Not yet noted: the file types each
+  transport reported, cold start versus already running, sharing out to
+  WhatsApp, email.
+
+Still to verify on real devices:
+
+- Whether WhatsApp/Signal/Gmail preserve the file name and extension of a
+  custom document type end to end, and what MIME type the receiving app is
+  handed. Android handlers matching on extension are unreliable for
+  `content://` URIs; the usual workaround is to accept generic binary types
+  and check the magic bytes.
+- iOS custom document type (UTI) registration and whether WhatsApp offers
+  "Open in…" for it.
+- Practical size ceilings per transport (email ~20–25 MB is the tight one).
+
+## 10. Build plan
+
+Progress: slices 1 to 3 are built — `core/` and `cli/`, see README.md.
+Ops are signed, bundles are signed and encrypted, the ratchet and key
+hand-over work, membership is enforced, pairing uses an invite, a card and a
+sealed welcome, devices can be removed, box keys rotate, and people have ids
+and can have several devices. Still to come, so not to be relied on yet:
+
+- The invite and card are text for now; the app will show them as QR codes.
+- The welcome carries the whole op log, since snapshots do not exist yet.
+- The local store is not encrypted and holds the device's private keys.
+- No backup, no keeper (§8.3), no emergency sheet (§8.4).
+- No compaction: every op is kept for ever.
+- A device cannot leave a space by itself.
+
+1. **Rust core crate + CLI reference implementation.** Ops, merge, bundle
+   encode/decode, ratchet, pairing, backup/restore. Two directories on disk act as two phones; files
+   copied between them are the transport. Property tests that drop, duplicate
+   and reorder bundles and assert convergence. Publish test vectors.
+2. **Transport spike.** A throwaway Tauri app that only sends and receives a dummy
+   bundle through WhatsApp, email and one other, on Android and iOS, to settle
+   the §9 unknowns before any UI is built.
+3. **App v0**: one shared space, `policy` and `note` types, in-person pairing,
+   sync status screen, renewal reminders, backup file.
+4. **v1**: logins/secrets, attachments, multiple spaces, removal + rekey,
+   compaction — and the security review (§7.7) before real secrets go in.
+
+## 11. Prior art worth reading
+
+Version vectors and anti-entropy (Bayou); Secure Scuttlebutt (per-author signed
+append-only logs, the closest relative); delay-tolerant networking's Bundle
+Protocol; `git bundle`; Automerge/Yjs for the CRDT side; Briar for
+serverless messaging; KeePass-file-over-Syncthing as the incumbent "no server"
+password setup.
+
+## 12. Open questions
+
+Decided so far: the name; Tauri with a Rust core; person is a protocol concept
+with devices tracked separately; a space is the unit of access (no per-replica
+addressing); items move between spaces, never link; edits beat an unseen
+delete; QR-only pairing; ratchet from day one; five-word recovery phrase;
+rekey at 30 days / 100 bundles; receivers keep no skipped bundle keys; the
+keeper mechanism (§8.3) is built with the backup file in slice 4.
+
+Chosen while building slice 3, open to being overruled:
+
+- Any member may remove any other device (no owner or admin role).
+- A removed device's last ordinary changes are kept if they reach a member
+  before the news of its removal does, and are refused afterwards.
+- When two devices remove each other, the one longest in the space wins.
+
+- Q11. Emergency sheet (§8.4): build with the backup in slice 4?
+
+- Q9. *Open with* under Tauri: works on Android from WhatsApp and Slack
+  (§9). Open: which file types to register for instead of everything, and
+  iOS, which needs a Mac to build.
