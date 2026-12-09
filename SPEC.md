@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.8 (2026-12-09). Everything here is open to change.
+Status: draft 0.9 (2026-12-09). Everything here is open to change.
 
 ## 1. The idea
 
@@ -222,6 +222,31 @@ it should become once attachments make the file large; it is not built.
 keystore behind the device unlock. The command-line tool has no keystore, so
 it derives the key from a passphrase (`TD_PASSPHRASE`) with Argon2id at
 64 MB and two passes. The device's private keys are inside that file.
+
+**In the app** each space is one such file, named by its space id, and a
+`profile` file lists the spaces with this device's own names for them (the
+name of a space is local, not shared). All are sealed under one random
+*store key*. The store key is itself kept one of two ways:
+
+- **Android:** wrapped by an AES key that never leaves the Android Keystore
+  and works only after the person shows a fingerprint, a face or the screen
+  lock. On Android 11 and later each use of the key needs its own
+  authentication; earlier versions cannot tie the screen lock to one use, so
+  there it works for ten seconds after the prompt. The store key goes from
+  the keystore to the Rust side without passing through the web view.
+- **Desktop:** sealed under a passphrase (Argon2id as above). No desktop
+  keystore is used yet.
+
+Consequences worth knowing: if the phone's screen lock is removed, Android
+destroys the Keystore key and that device's store cannot be opened again;
+the data has to come back from a backup or another device. Android's own
+backup and device-to-device transfer are switched off for the app, both
+because the store would be useless elsewhere and because a copied replica
+would reuse sequence numbers (§5.6).
+
+The store locks when the app is started, when it has been in the background
+for two minutes, and after five minutes without use. The last is enforced
+on the Rust side as well as by the interface.
 
 Two kinds of data with opposite needs:
 
@@ -717,6 +742,16 @@ find out. Fallback if it proves unworkable: keep the Rust core, swap the shell.
 | Installed PWA | Android: Web Share Target. iOS: no way to receive a shared file | Static files must live somewhere (free static hosting) | Cheapest to build; iOS receive falls back to a manual file picker or paste of the text form. |
 | Single self-contained HTML file passed around | Manual file picker only | Truly none | Fun purist option; weak storage and no notifications. |
 
+**As built (app step 1).** Three layers: `core` (the protocol), `shell`
+(the locked store, several spaces, and items as the interface is shown
+them; one entry point taking a command name and JSON) and `app` (the Tauri
+wrapper and a plain HTML/CSS/JavaScript interface with no build step). The
+interface holds no keys. A secret field's value is sent to it only when it
+asks for that field by name, to show or copy it. The page may load nothing
+but its own files (content security policy), and the Android app requests
+no network permission at all: it cannot reach the internet, by construction
+and checkably.
+
 Test results so far:
 
 - 2026-12-08, WhatsApp, Android (older phone), sent as a document, there and
@@ -745,16 +780,26 @@ Still to verify on real devices:
 
 ## 10. Build plan
 
-Progress: slices 1 to 4 are built — `core/` and `cli/`, see README.md. That
-is the whole protocol: signed ops, encrypted and signed bundles with the
+Progress: slices 1 to 4 are built — `core/` and `cli/`, see README.md — and
+the first step of the app (`shell/`, `app/`). Slices 1 to 4 are the whole
+protocol: signed ops, encrypted and signed bundles with the
 ratchet, pairing, removal, key rotation, folding and snapshots, backup and
 restore, backups held by other members, and an encrypted local store. What
 is left is the app, and these gaps:
 
 - No independent review (§7.7). Nothing here should hold real secrets yet.
+- The app is at step 1 of 4: it keeps spaces and items on one device behind
+  the device's lock (§4.4, §9). Still to come, in order: pairing by QR code
+  and the members screen; sending and receiving through the share sheet;
+  backup, restore and the emergency sheet.
+- The Android unlock was tested on an emulator running Android 16 with a
+  PIN. Not yet tested: a real phone, a real fingerprint, and the path for
+  Android 10 and earlier.
+- A copied secret is cleared from the clipboard after 30 seconds only while
+  the app stays open, and other apps may read it sooner.
+- No reminders (notifications) for renewal dates yet; the app lists what is
+  coming up when opened.
 - The invite and card are text; the app will show them as QR codes.
-- The store key comes from a passphrase in the command-line tool; the app
-  must use the platform keystore.
 - No attachments (§5.7), and with them no database (§4.4).
 - Old history and tombstones are never dropped.
 - No emergency sheet (§8.4): it needs printing and a QR code, so it belongs
@@ -801,6 +846,16 @@ Chosen while building slice 3, open to being overruled:
 - No SQLite until attachments exist (§4.4).
 - The keeper is every member of a shared space, not one named person (§8.3).
 - The emergency sheet (§8.4) waits for the app.
+
+Chosen while building the app's first step, open to being overruled:
+
+- A space's name is each device's own, not shared (§4.4).
+- The Android app has no network permission (§9).
+- On Android the screen lock is accepted as well as a fingerprint or face;
+  there is no separate app passphrase there.
+- Removing the phone's screen lock loses that device's copy (§4.4).
+- Starter types are policy, login, identity document and note; `document`
+  waits for attachments.
 
 - Q9. *Open with* under Tauri: works on Android from WhatsApp and Slack
   (§9). Open: which file types to register for instead of everything, and

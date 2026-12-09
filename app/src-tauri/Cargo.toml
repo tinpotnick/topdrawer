@@ -1,0 +1,36 @@
+[package]
+name = "topdrawer-app"
+version = "0.1.0"
+description = "Top Drawer"
+edition = "2021"
+
+[lib]
+name = "topdrawer_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde_json = "1"
+tauri = { version = "2", features = [] }
+topdrawer-core = { path = "../../core" }
+topdrawer-shell = { path = "../../shell" }
+
+# Crypto is unusably slow unoptimised.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.topdrawer-core]
+opt-level = 3
+
+[profile.dev]
+debug = 0
+strip = true
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

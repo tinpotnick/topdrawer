@@ -6,6 +6,10 @@ already use. Design: [SPEC.md](SPEC.md).
 
 - `core/` — the protocol library (`topdrawer-core`).
 - `cli/` — `td`, the command-line reference implementation.
+- `shell/` — what the app does short of drawing it (`topdrawer-shell`): the
+  locked store, several spaces, items as the interface sees them.
+- `app/` — the app: a Tauri wrapper (`app/src-tauri`) round a plain HTML,
+  CSS and JavaScript interface (`app/ui`). Android and desktop.
 - `spike/` — throwaway Android app that tested *Open with* and sharing.
 
 ## State
@@ -18,7 +22,11 @@ acknowledged changes; backup files opened by a five-word recovery phrase;
 backups held by the other members; an encrypted local store.
 
 **Not ready for real secrets.** The cryptographic design has had no
-independent review (see SPEC.md §7.7 and §10). The app is not built.
+independent review (see SPEC.md §7.7 and §10).
+
+The app is at step 1 of 4: it keeps spaces and items on one device, behind
+the device's own lock. It cannot pair, sync or back up yet; the
+command-line tool can.
 
 ## Try it
 
@@ -71,6 +79,37 @@ Other commands: `set`, `unset`, `rm`, `rename`, `card`, `invite`,
 `send --to <person or device>`, `send --text` (prints the bundle as pasteable
 text). `td --help` lists them.
 
+## The app
+
+Step 1: set-up, lock and unlock, several spaces, adding and editing items
+of four starter types, secrets hidden until asked for, a field's history,
+what is coming up for renewal, moving an item between spaces.
+
+Desktop (unlocks with a passphrase):
+
+    cd app && npm install
+    npm run tauri dev
+
+Android (unlocks with fingerprint, face or the screen lock):
+
+    cd app
+    export ANDROID_HOME=$HOME/Android/Sdk
+    export NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125
+    export JAVA_HOME=$(ls -d ~/.jdks/jdk-21*) PATH=$JAVA_HOME/bin:$PATH
+    npm run tauri android build -- --debug --apk --target aarch64
+    $ANDROID_HOME/platform-tools/adb install -r \
+        src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+
+The Android app asks for no network permission. A debug build can be
+screenshotted; a release build cannot.
+
+To work on the interface in a browser, against the real logic but with no
+app build (development only: it serves decrypted data on the loopback
+address):
+
+    cargo run -p topdrawer-shell --example bridge -- /tmp/td-dev app/ui
+    # then open http://127.0.0.1:7878/
+
 ## Tests
 
     cargo test
@@ -86,6 +125,12 @@ text). `td --help` lists them.
   loses, duplicates, delays and reorders encrypted bundles, with devices
   joining, restarting, changing keys, folding and being removed along the
   way; every remaining member must end with the same data.
+- `shell/tests/shell.rs` — the app's logic driven as the interface drives
+  it: set-up and locking, what reaches disk, items, secrets, spaces.
+
+The interface itself has no automated tests in the repository yet. It was
+checked by driving the desktop app and the Android app (on an emulator)
+through every screen.
 
 The recovery phrase words are the EFF long word list (`core/src/words.txt`),
 by the Electronic Frontier Foundation, CC BY 3.0.

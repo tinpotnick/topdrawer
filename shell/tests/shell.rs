@@ -1,0 +1,308 @@
+//! The app's logic, driven the way the interface drives it.
+
+use serde_json::{json, Value as Json};
+use std::path::PathBuf;
+use topdrawer_shell::{Lock, OsEntropy, Shell};
+
+const NOW: u64 = 1_796_800_000_000;
+const TODAY: &str = "2026-12-09";
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let dir = std::env::temp_dir().join(format!("td-shell-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Dir(dir)
+    }
+    fn shell(&self) -> Shell<OsEntropy> {
+        Shell::new(&self.0, OsEntropy)
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn setup(shell: &mut Shell<OsEntropy>) -> String {
+    let args = json!({ "person": "Bob", "device": "Laptop", "space": "Mine", "passphrase": "correct horse" });
+    assert_eq!(shell.call("setup", &args, NOW).unwrap()["state"], "open");
+    first_space(shell)
+}
+
+fn first_space(shell: &mut Shell<OsEntropy>) -> String {
+    let overview = shell.call("overview", &json!({ "today": TODAY }), NOW).unwrap();
+    overview["spaces"][0]["id"].as_str().unwrap().to_string()
+}
+
+fn add(shell: &mut Shell<OsEntropy>, space: &str, item_type: &str, fields: &[(&str, &str, &str)]) -> String {
+    let set: Vec<Json> = fields.iter().map(|(n, k, v)| json!({ "name": n, "kind": k, "value": v })).collect();
+    let id = shell.call("save_item", &json!({ "space": space, "type": item_type, "set": set }), NOW).unwrap();
+    id.as_str().unwrap().to_string()
+}
+
+fn field<'a>(item: &'a Json, name: &str) -> &'a Json {
+    item["fields"].as_array().unwrap().iter().find(|f| f["name"] == name).unwrap_or(&Json::Null)
+}
+
+#[test]
+fn set_up_lock_and_unlock() {
+    let dir = Dir::new("lock");
+    let mut shell = dir.shell();
+    assert_eq!(shell.call("status", &json!({}), NOW).unwrap(), json!({ "state": "new", "lock": null }));
+    assert!(shell.call("overview", &json!({}), NOW).is_err());
+
+    let short = json!({ "person": "Bob", "device": "Laptop", "space": "Mine", "passphrase": "short" });
+    assert!(shell.call("setup", &short, NOW).unwrap_err().contains("at least"));
+    let nameless = json!({ "person": " ", "device": "Laptop", "space": "Mine", "passphrase": "correct horse" });
+    assert_eq!(shell.call("setup", &nameless, NOW).unwrap_err(), "Enter your name.");
+    assert_eq!(shell.lock_kind(), None);
+
+    let space = setup(&mut shell);
+    add(&mut shell, &space, "note", &[("title", "text", "Bins"), ("notes", "text", "Tuesdays")]);
+    assert!(shell.call("setup", &short, NOW).unwrap_err().contains("already set up"));
+
+    assert_eq!(shell.call("lock", &json!({}), NOW).unwrap()["state"], "locked");
+    assert_eq!(shell.call("space", &json!({ "space": space }), NOW).unwrap_err(), "Top Drawer is locked.");
+
+    // A second start of the app: nothing in memory.
+    let mut again = dir.shell();
+    assert_eq!(again.lock_kind(), Some(Lock::Passphrase));
+    assert_eq!(again.call("unlock", &json!({ "passphrase": "wrong horse!" }), NOW).unwrap_err(), "That passphrase is not right.");
+    assert!(!again.is_open());
+    assert_eq!(again.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap()["state"], "open");
+    let list = again.call("space", &json!({ "space": space, "today": TODAY }), NOW).unwrap();
+    assert_eq!(list["name"], "Mine");
+    assert_eq!(list["items"][0]["title"], "Bins");
+    assert_eq!(list["items"][0]["summary"], "Tuesdays");
+}
+
+#[test]
+fn nothing_readable_is_left_on_disk() {
+    let dir = Dir::new("disk");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    add(&mut shell, &space, "login", &[("title", "text", "Wombat Bank"), ("password", "secret", "hunter2-xyzzy")]);
+    let mut files = 0;
+    for entry in std::fs::read_dir(&dir.0).unwrap() {
+        let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        for plain in ["Wombat", "hunter2", "Bob", "Laptop", "Mine"] {
+            assert!(!text.contains(plain), "{plain} is readable on disk");
+        }
+        files += 1;
+    }
+    assert_eq!(files, 3, "key, profile and one space");
+}
+
+#[test]
+fn the_device_keystore_can_hold_the_key() {
+    let dir = Dir::new("device");
+    let mut shell = dir.shell();
+    let raw = shell.new_device_key();
+    // Stand-in for the platform keystore.
+    let wrap = |bytes: &[u8]| bytes.iter().map(|b| b ^ 0x5a).collect::<Vec<u8>>();
+    let args = json!({ "person": "Bob", "device": "Phone", "space": "Mine" });
+    shell.setup_with_device(&args, &raw, &wrap(&raw), NOW).unwrap();
+    let space = first_space(&mut shell);
+    add(&mut shell, &space, "note", &[("title", "text", "Bins")]);
+
+    let mut again = dir.shell();
+    assert_eq!(again.lock_kind(), Some(Lock::Device));
+    assert_eq!(again.call("status", &json!({}), NOW).unwrap(), json!({ "state": "locked", "lock": "device" }));
+    assert!(again.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).is_err());
+    let other = again.new_device_key();
+    assert!(again.unlock_with_device(&other, NOW).is_err());
+    assert!(!again.is_open());
+    let unwrapped = wrap(&again.wrapped_key().unwrap());
+    again.unlock_with_device(&unwrapped, NOW).unwrap();
+    assert_eq!(again.call("space", &json!({ "space": space }), NOW).unwrap()["items"][0]["title"], "Bins");
+}
+
+#[test]
+fn items_are_added_shown_and_edited() {
+    let dir = Dir::new("items");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    let id = add(
+        &mut shell,
+        &space,
+        "policy",
+        &[
+            ("title", "text", "  Car insurance "),
+            ("provider", "text", "Wombat Mutual"),
+            ("renewal", "date", "2026-12-21"),
+            ("premium", "text", ""),
+            ("Excess", "text", "£250"),
+        ],
+    );
+    let at = json!({ "space": space, "item": id, "today": TODAY });
+    let item = shell.call("item", &at, NOW).unwrap();
+    assert_eq!(item["title"], "Car insurance");
+    let names: Vec<&str> = item["fields"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["title", "provider", "renewal", "Excess"], "the type's order, then the rest; blanks left out");
+    assert_eq!(field(&item, "renewal")["label"], "Renewal date");
+    assert_eq!(field(&item, "renewal")["days"], 12);
+    assert_eq!(field(&item, "Excess")["label"], "Excess");
+    assert_eq!(field(&item, "provider")["changed"]["by"]["you"], true);
+
+    // Change one field, clear another, leave the rest alone.
+    let edit = json!({
+        "space": space, "item": id, "type": "policy",
+        "set": [
+            { "name": "title", "kind": "text", "value": "Car insurance" },
+            { "name": "provider", "kind": "text", "value": "Numbat Direct" },
+            { "name": "Excess", "kind": "text", "value": "" },
+        ],
+    });
+    shell.call("save_item", &edit, NOW + 1000).unwrap();
+    let item = shell.call("item", &at, NOW).unwrap();
+    assert_eq!(field(&item, "provider")["value"], "Numbat Direct");
+    assert_eq!(field(&item, "provider")["edits"], 2);
+    assert_eq!(field(&item, "title")["edits"], 1, "an unchanged field is not written again");
+    assert_eq!(field(&item, "Excess"), &Json::Null);
+    assert_eq!(field(&item, "renewal")["value"], "2026-12-21");
+
+    let history = shell.call("history", &json!({ "space": space, "item": id, "field": "provider" }), NOW).unwrap();
+    assert_eq!(history[0]["value"], "Numbat Direct");
+    assert_eq!(history[0]["current"], true);
+    assert_eq!(history[1]["value"], "Wombat Mutual");
+
+    for (kind, bad) in [("date", "2026-02-30"), ("date", "soon"), ("int", "seven"), ("colour", "red")] {
+        let edit = json!({ "space": space, "item": id, "set": [{ "name": "x", "kind": kind, "value": bad }] });
+        assert!(shell.call("save_item", &edit, NOW).is_err(), "{kind} {bad}");
+    }
+    assert!(shell.call("save_item", &json!({ "space": space, "type": "note", "set": [] }), NOW).is_err());
+
+    shell.call("delete_item", &at, NOW).unwrap();
+    assert!(shell.call("item", &at, NOW).is_err());
+    assert!(shell.call("save_item", &edit, NOW).is_err(), "a deleted item is not quietly brought back");
+    assert_eq!(shell.call("space", &json!({ "space": space }), NOW).unwrap()["items"], json!([]));
+}
+
+#[test]
+fn secrets_cross_only_when_asked_for() {
+    let dir = Dir::new("secrets");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    let id = add(
+        &mut shell,
+        &space,
+        "login",
+        &[("title", "text", "Wombat Bank"), ("username", "text", "bob"), ("password", "secret", "hunter2")],
+    );
+    let at = json!({ "space": space, "item": id });
+    let everything = [
+        shell.call("overview", &json!({ "today": TODAY }), NOW).unwrap(),
+        shell.call("space", &json!({ "space": space }), NOW).unwrap(),
+        shell.call("item", &at, NOW).unwrap(),
+        shell.call("history", &json!({ "space": space, "item": id, "field": "password" }), NOW).unwrap(),
+    ];
+    for view in &everything {
+        assert!(!view.to_string().contains("hunter2"));
+    }
+    assert_eq!(field(&everything[2], "password")["kind"], "secret");
+    assert_eq!(everything[3][0]["hidden"], true);
+    assert_eq!(everything[1]["items"][0]["summary"], "bob");
+
+    let reveal = json!({ "space": space, "item": id, "field": "password" });
+    assert_eq!(shell.call("reveal", &reveal, NOW).unwrap(), "hunter2");
+
+    // Saving the item without naming the password leaves it alone.
+    let edit = json!({ "space": space, "item": id, "set": [{ "name": "username", "kind": "text", "value": "bobby" }] });
+    shell.call("save_item", &edit, NOW).unwrap();
+    assert_eq!(shell.call("reveal", &reveal, NOW).unwrap(), "hunter2");
+
+    let edit = json!({ "space": space, "item": id, "set": [{ "name": "password", "kind": "secret", "value": "correct-battery" }] });
+    shell.call("save_item", &edit, NOW).unwrap();
+    let shown = json!({ "space": space, "item": id, "field": "password", "reveal": true });
+    let history = shell.call("history", &shown, NOW).unwrap();
+    assert_eq!(history[0]["value"], "correct-battery");
+    assert_eq!(history[1]["value"], "hunter2");
+}
+
+#[test]
+fn several_spaces_and_moving_between_them() {
+    let dir = Dir::new("spaces");
+    let mut shell = dir.shell();
+    let mine = setup(&mut shell);
+    let home = shell.call("new_space", &json!({ "name": "Home" }), NOW).unwrap().as_str().unwrap().to_string();
+    assert_ne!(mine, home);
+    let id = add(
+        &mut shell,
+        &mine,
+        "login",
+        &[("title", "text", "Council tax"), ("password", "secret", "hunter2"), ("Account", "text", "12345")],
+    );
+    add(&mut shell, &home, "note", &[("title", "text", "Bins")]);
+
+    let moved = shell.call("move_item", &json!({ "space": mine, "item": id, "to": home }), NOW).unwrap();
+    let moved = moved.as_str().unwrap();
+    assert_ne!(moved, id, "it is a new item in the other space");
+    assert!(shell.call("move_item", &json!({ "space": home, "item": moved, "to": home }), NOW).is_err());
+    shell.call("rename_space", &json!({ "space": home, "name": "Household" }), NOW).unwrap();
+
+    // All of it survives a restart.
+    let mut again = dir.shell();
+    again.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap();
+    let overview = again.call("overview", &json!({ "today": TODAY }), NOW).unwrap();
+    let spaces: Vec<(&str, u64)> = overview["spaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["name"].as_str().unwrap(), s["items"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(spaces, [("Mine", 0), ("Household", 2)]);
+    let item = again.call("item", &json!({ "space": home, "item": moved }), NOW).unwrap();
+    assert_eq!(item["type"], "login");
+    assert_eq!(field(&item, "Account")["value"], "12345");
+    assert_eq!(again.call("reveal", &json!({ "space": home, "item": moved, "field": "password" }), NOW).unwrap(), "hunter2");
+    assert!(again.call("item", &json!({ "space": mine, "item": id }), NOW).is_err());
+}
+
+#[test]
+fn what_is_coming_up() {
+    let dir = Dir::new("due");
+    let mut shell = dir.shell();
+    let mine = setup(&mut shell);
+    let home = shell.call("new_space", &json!({ "name": "Home" }), NOW).unwrap().as_str().unwrap().to_string();
+    add(&mut shell, &home, "policy", &[("title", "text", "Car insurance"), ("renewal", "date", "2026-12-21")]);
+    add(&mut shell, &home, "policy", &[("title", "text", "Boiler cover"), ("renewal", "date", "2027-06-01")]);
+    add(&mut shell, &mine, "identity", &[("title", "text", "Passport"), ("issued", "date", "2016-11-30"), ("expires", "date", "2026-11-30")]);
+    add(&mut shell, &mine, "note", &[("title", "text", "MOT"), ("due", "date", "2026-12-09")]);
+
+    let overview = shell.call("overview", &json!({ "today": TODAY }), NOW).unwrap();
+    let coming: Vec<(&str, i64, &str)> = overview["coming_up"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["title"].as_str().unwrap(), c["due"]["days"].as_i64().unwrap(), c["space_name"].as_str().unwrap()))
+        .collect();
+    assert_eq!(coming, [("Passport", -9, "Mine"), ("MOT", 0, "Mine"), ("Car insurance", 12, "Home")]);
+
+    let list = shell.call("space", &json!({ "space": home, "today": TODAY }), NOW).unwrap();
+    assert_eq!(list["items"][0]["title"], "Boiler cover");
+    assert_eq!(list["items"][0]["due"]["days"], 174);
+}
+
+#[test]
+fn it_locks_itself_when_left_alone() {
+    let dir = Dir::new("idle");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    let list = json!({ "space": space });
+    let minute = 60_000;
+    // Used every few minutes, it stays open however long that goes on.
+    for n in 1..=4 {
+        assert!(shell.call("space", &list, NOW + n * 4 * minute).is_ok());
+    }
+    let last = NOW + 16 * minute;
+    assert!(shell.call("space", &list, last + topdrawer_shell::IDLE_LOCK_MS).is_ok());
+    let later = last + 2 * topdrawer_shell::IDLE_LOCK_MS + 1;
+    assert_eq!(shell.call("space", &list, later).unwrap_err(), "Top Drawer is locked.");
+    assert_eq!(shell.call("status", &json!({}), later).unwrap()["state"], "locked");
+    shell.call("unlock", &json!({ "passphrase": "correct horse" }), later).unwrap();
+    assert!(shell.call("space", &list, later + minute).is_ok());
+}

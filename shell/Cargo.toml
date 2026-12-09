@@ -1,0 +1,12 @@
+[package]
+name = "topdrawer-shell"
+version.workspace = true
+edition.workspace = true
+description = "Top Drawer app logic: the locked store, spaces and items as the interface sees them"
+
+[dependencies]
+ciborium = "0.2.2"
+getrandom = "0.4.4"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+topdrawer-core = { path = "../core" }

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["core", "cli"]
-exclude = ["spike"]
+members = ["core", "cli", "shell"]
+exclude = ["spike", "app"]
 
 [workspace.package]
 version = "0.1.0"
