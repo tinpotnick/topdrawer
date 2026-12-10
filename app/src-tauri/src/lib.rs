@@ -36,6 +36,17 @@ mod device {
     use topdrawer_core::crypto::{b64_decode, b64_encode};
 
     pub struct Keystore(pub tauri::plugin::PluginHandle<tauri::Wry>);
+    pub struct Files(pub tauri::plugin::PluginHandle<tauri::Wry>);
+
+    /// Hand a sealed file to the share sheet.
+    #[tauri::command(async)]
+    pub fn save_file(files: tauri::State<'_, Files>, name: String, data: String) -> Res {
+        files.0.run_mobile_plugin::<Json>("share", json!({ "name": name, "data": data })).map_err(|e| match e {
+            tauri::plugin::mobile::PluginInvokeError::InvokeRejected(r) => r.message.unwrap_or_else(|| "The file could not be shared.".into()),
+            other => other.to_string(),
+        })?;
+        Ok(json!({}))
+    }
 
     fn plugin(keystore: &Keystore, command: &str, args: Json) -> Res {
         keystore.0.run_mobile_plugin::<Json>(command, args).map_err(|e| match e {
@@ -51,7 +62,7 @@ mod device {
     #[tauri::command(async)]
     pub fn platform(keystore: tauri::State<'_, Keystore>) -> Res {
         let available = plugin(&keystore, "available", json!({})).is_ok_and(|r| r["available"] == true);
-        Ok(json!({ "device_lock": available }))
+        Ok(json!({ "device_lock": available, "share": true }))
     }
 
     #[tauri::command(async)]
@@ -79,7 +90,37 @@ mod device {
     /// No keystore here yet: the store is unlocked with a passphrase.
     #[tauri::command]
     pub fn platform() -> Res {
-        Ok(json!({ "device_lock": false }))
+        Ok(json!({ "device_lock": false, "share": false }))
+    }
+
+    /// Put a sealed file in the Downloads folder, for the person to send on.
+    #[tauri::command(async)]
+    pub fn save_file(app: tauri::AppHandle, name: String, data: String) -> Res {
+        let bytes = topdrawer_core::crypto::b64_decode(&data).ok_or("The file could not be made.")?;
+        let downloads = app.path().download_dir().map_err(|e| e.to_string())?;
+        let dir = downloads.clone();
+        #[cfg(debug_assertions)]
+        let dir = std::env::var_os("TOPDRAWER_OUT").map_or(dir, Into::into);
+        let place = if dir == downloads { "your Downloads folder".to_string() } else { dir.display().to_string() };
+        // Only a plain file name, whatever was asked for.
+        let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).collect();
+        let (stem, extension) = name.rsplit_once('.').filter(|(s, _)| !s.is_empty()).ok_or("The file could not be made.")?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        for n in 1..1000 {
+            let path = dir.join(if n == 1 { name.clone() } else { format!("{stem}-{n}.{extension}") });
+            // Never over an existing file.
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => {
+                    use std::io::Write;
+                    file.write_all(&bytes).map_err(|e| e.to_string())?;
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                    return Ok(json!({ "name": name, "place": place }));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("The file could not be saved in {}: {e}.", dir.display())),
+            }
+        }
+        Err("The file could not be saved.".into())
     }
 
     #[tauri::command]
@@ -108,6 +149,18 @@ pub fn run() {
                 })
                 .build(),
         )
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("files")
+                .setup(|_app, _api| {
+                    #[cfg(target_os = "android")]
+                    {
+                        let handle = _api.register_android_plugin("dev.topdrawer.app", "FilesPlugin")?;
+                        _app.manage(device::Files(handle));
+                    }
+                    Ok(())
+                })
+                .build(),
+        )
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             // Development builds can be pointed at a scratch directory.
@@ -120,7 +173,8 @@ pub fn run() {
             call,
             device::platform,
             device::device_setup,
-            device::device_unlock
+            device::device_unlock,
+            device::save_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running Top Drawer");

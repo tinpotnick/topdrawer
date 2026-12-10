@@ -7,7 +7,8 @@ already use. Design: [SPEC.md](SPEC.md).
 - `core/` — the protocol library (`topdrawer-core`).
 - `cli/` — `td`, the command-line reference implementation.
 - `shell/` — what the app does short of drawing it (`topdrawer-shell`): the
-  locked store, several spaces, items as the interface sees them.
+  locked store, several spaces, items as the interface sees them, pairing
+  and the files that pass between devices.
 - `app/` — the app: a Tauri wrapper (`app/src-tauri`) round a plain HTML,
   CSS and JavaScript interface (`app/ui`). Android and desktop.
 - `spike/` — throwaway Android app that tested *Open with* and sharing.
@@ -24,9 +25,11 @@ backups held by the other members; an encrypted local store.
 **Not ready for real secrets.** The cryptographic design has had no
 independent review (see SPEC.md §7.7 and §10).
 
-The app is at step 1 of 4: it keeps spaces and items on one device, behind
-the device's own lock. It cannot pair, sync or back up yet; the
-command-line tool can.
+The app is at step 2 of 4. It keeps spaces and items behind the device's
+own lock, lets another person or device into a space, and makes and opens
+sync files by hand. It cannot yet read a code with the camera (codes are
+pasted), be chosen under *Open with*, or back up; the command-line tool
+can back up.
 
 ## Try it
 
@@ -85,6 +88,10 @@ Step 1: set-up, lock and unlock, several spaces, adding and editing items
 of four starter types, secrets hidden until asked for, a field's history,
 what is coming up for renewal, moving an item between spaces.
 
+Step 2: joining a space and letting a device in (codes shown as QR codes),
+the welcome file, people and devices, removing a device, sending changes
+and opening a file from another device.
+
 Desktop (unlocks with a passphrase):
 
     cd app && npm install
@@ -102,6 +109,16 @@ Android (unlocks with fingerprint, face or the screen lock):
 
 The Android app asks for no network permission. A debug build can be
 screenshotted; a release build cannot.
+
+To try pairing with two copies on one desktop, build once and run it
+twice with separate data (development builds only):
+
+    cd app && npm run tauri build -- --debug --no-bundle
+    TOPDRAWER_DIR=/tmp/td-bob TOPDRAWER_OUT=/tmp/td-files src-tauri/target/debug/topdrawer-app &
+    TOPDRAWER_DIR=/tmp/td-bobbette TOPDRAWER_OUT=/tmp/td-files src-tauri/target/debug/topdrawer-app &
+
+Use "Copy the code instead" under each QR code and paste it in the other
+window; files to pass across are saved in `/tmp/td-files`.
 
 To work on the interface in a browser, against the real logic but with no
 app build (development only: it serves decrypted data on the loopback
@@ -126,7 +143,8 @@ address):
   joining, restarting, changing keys, folding and being removed along the
   way; every remaining member must end with the same data.
 - `shell/tests/shell.rs` — the app's logic driven as the interface drives
-  it: set-up and locking, what reaches disk, items, secrets, spaces.
+  it: set-up and locking, what reaches disk, items, secrets, spaces,
+  pairing two devices, passing changes, removing a device.
 
 The interface itself has no automated tests in the repository yet. It was
 checked by driving the desktop app and the Android app (on an emulator)

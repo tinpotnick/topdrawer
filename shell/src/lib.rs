@@ -5,6 +5,7 @@
 //! store key stay on this side; secret field values cross only when the
 //! interface asks for one by name.
 
+mod people;
 mod store;
 mod template;
 
@@ -148,6 +149,7 @@ impl<E: Entropy> Shell<E> {
             person,
             device,
             spaces: vec![SpaceEntry { id: replica.space(), name: text(args, "space")? }],
+            joining: None,
         };
         // The profile goes last: until it exists the device counts as new.
         self.store.save_space(&key, &replica, &mut self.entropy)?;
@@ -250,7 +252,8 @@ impl<E: Entropy> Shell<E> {
                 store.save_profile(&open.key, &open.profile, entropy)?;
                 Ok(Json::Null)
             }
-            other => Err(format!("Unknown command \"{other}\".")),
+            other => people::call(other, args, now, open, store, entropy)
+                .unwrap_or_else(|| Err(format!("Unknown command \"{other}\"."))),
         }
     }
 }
@@ -279,11 +282,17 @@ impl Open {
         for entry in &self.profile.spaces {
             let Some(replica) = self.spaces.get(&entry.id) else { continue };
             let members = replica.state().replicas.values().filter(|i| i.removed.is_none()).count();
+            let people: std::collections::BTreeSet<_> =
+                replica.state().replicas.values().filter(|i| i.removed.is_none()).map(|i| i.person).collect();
             spaces.push(json!({
                 "id": entry.id.to_string(),
                 "name": entry.name,
                 "items": replica.state().items().count(),
                 "devices": members,
+                "people": people.len(),
+                // False once this device has learned it was removed.
+                "member": replica.is_member(),
+                "to_send": people::to_send(replica),
             }));
             for (id, item) in replica.state().items() {
                 if let Some(due) = due(item, today).filter(|d| d.days <= COMING_UP_DAYS) {
@@ -305,6 +314,7 @@ impl Open {
             "spaces": spaces,
             "coming_up": coming.into_iter().map(|c| c.2).collect::<Vec<_>>(),
             "templates": TEMPLATES,
+            "joining": people::join_view(self),
         })
     }
 }

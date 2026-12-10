@@ -1,0 +1,308 @@
+//! Other devices: pairing (SPEC.md §7.4), who is in a space, and the files
+//! that pass between them.
+//!
+//! Files cross to the interface as base64url text. They are sealed before
+//! they get there, so the interface handles nothing it could read.
+
+use crate::store::{PendingJoin, SpaceEntry, Store};
+use crate::{id_of, text, who, Open, Res};
+use serde_json::{json, Value as Json};
+use std::collections::BTreeMap;
+use topdrawer_core::crypto::{b64_decode, b64_encode};
+use topdrawer_core::wire::{self, Kind};
+use topdrawer_core::{Card, Entropy, Invite, Joining, PersonId, ReceiveError, Replica, ReplicaId};
+
+/// Run `command` if it is one of this module's; `None` if it is not.
+pub(crate) fn call(
+    command: &str,
+    args: &Json,
+    now: u64,
+    open: &mut Open,
+    store: &Store,
+    entropy: &mut impl Entropy,
+) -> Option<Res<Json>> {
+    Some(match command {
+        "join_start" => join_start(args, open, store, entropy),
+        "join_card" => join_card(args, open, store, entropy),
+        "join_cancel" => {
+            open.profile.joining = None;
+            store.save_profile(&open.key, &open.profile, entropy).map(|()| Json::Null)
+        }
+        "admit_read" => admit_read(args, open),
+        "admit" => admit(args, now, open, store, entropy),
+        "members" => open.space(args).map(|space| members_view(space, open.name(space.space()))),
+        "remove_device" => remove_device(args, now, open, store, entropy),
+        "send" => send(args, now, open, store, entropy),
+        "open_file" => open_file(args, open, store, entropy),
+        _ => return None,
+    })
+}
+
+// ---- joining a space -------------------------------------------------------
+
+/// Show this device's invite, making one if none is waiting.
+fn join_start(args: &Json, open: &mut Open, store: &Store, entropy: &mut impl Entropy) -> Res<Json> {
+    let fresh = args.get("fresh").and_then(Json::as_bool).unwrap_or(false);
+    if open.profile.joining.is_none() || fresh {
+        let joining = Joining::new(&open.profile.person, &open.profile.device, entropy);
+        open.profile.joining = Some(PendingJoin { joining, card: None });
+        store.save_profile(&open.key, &open.profile, entropy)?;
+    }
+    Ok(join_view(open))
+}
+
+pub(crate) fn join_view(open: &Open) -> Json {
+    let Some(pending) = &open.profile.joining else { return Json::Null };
+    let code = pending.joining.invite().to_text();
+    json!({
+        "qr": qr(&code),
+        "code": code,
+        "from": pending.card.as_ref().map(|c| json!({ "person": c.person, "device": c.device })),
+    })
+}
+
+/// Take in the member's card, scanned off their screen.
+fn join_card(args: &Json, open: &mut Open, store: &Store, entropy: &mut impl Entropy) -> Res<Json> {
+    let code = text(args, "code")?;
+    let card = Card::from_text(&code).ok_or_else(|| {
+        if Invite::from_text(&code).is_some() {
+            "That is a joining code, like this device's own. Scan the code the other device shows after it has scanned yours.".to_string()
+        } else {
+            "That is not a Top Drawer code.".to_string()
+        }
+    })?;
+    if open.spaces.contains_key(&card.space) {
+        return Err("This device is already in that space.".into());
+    }
+    let pending = open.profile.joining.as_mut().ok_or("Start joining before scanning the other device's code.")?;
+    pending.card = Some(card);
+    store.save_profile(&open.key, &open.profile, entropy)?;
+    Ok(join_view(open))
+}
+
+// ---- letting a device in ---------------------------------------------------
+
+fn invite(args: &Json) -> Res<Invite> {
+    let code = text(args, "code")?;
+    Invite::from_text(&code).ok_or_else(|| {
+        if Card::from_text(&code).is_some() {
+            "That code is for a device that is joining to scan. Scan the code shown on the device you are adding.".to_string()
+        } else {
+            "That is not a Top Drawer code.".to_string()
+        }
+    })
+}
+
+/// Who an invite is from, and whose device it could be.
+fn admit_read(args: &Json, open: &Open) -> Res<Json> {
+    let space = open.space(args)?;
+    let invite = invite(args)?;
+    let me = space.person(space.id());
+    let mut people: Vec<Json> = space
+        .state()
+        .people
+        .iter()
+        .filter(|(id, _)| space.state().replicas.values().any(|i| i.person == **id && i.removed.is_none()))
+        .map(|(id, name)| json!({ "id": id.to_string(), "name": name, "you": Some(*id) == me }))
+        .collect();
+    people.sort_by_key(|p| p["you"] != true);
+    Ok(json!({
+        "person": invite.person,
+        "device": invite.device,
+        "already": space.state().replicas.contains_key(&invite.replica),
+        "people": people,
+    }))
+}
+
+/// Admit the device and make what it needs: this device's card to scan, and
+/// the welcome file to send it.
+fn admit(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut impl Entropy) -> Res<Json> {
+    let invite = invite(args)?;
+    let person: Option<PersonId> = match args.get("person").and_then(Json::as_str) {
+        Some(id) => Some(id.parse().map_err(|_| "That is not a person in this space.")?),
+        None => None,
+    };
+    let space = open.space_mut(args)?;
+    if let Some(id) = person {
+        if !space.state().people.contains_key(&id) {
+            return Err("That is not a person in this space.".into());
+        }
+    }
+    let welcome = space.admit(&invite, person, now, entropy).map_err(say)?;
+    let code = space.card().to_text();
+    // Saved before the welcome leaves: it was sealed with this state.
+    open.persist(store, entropy, id_of(args, "space")?)?;
+    Ok(json!({
+        "qr": qr(&code),
+        "code": code,
+        "welcome": b64_encode(&welcome),
+        "to": { "person": invite.person, "device": invite.device },
+    }))
+}
+
+fn remove_device(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut impl Entropy) -> Res<Json> {
+    let replica: ReplicaId = id_of(args, "replica")?;
+    open.space_mut(args)?.remove(replica, now).map_err(say)?;
+    open.persist(store, entropy, id_of(args, "space")?)?;
+    Ok(Json::Null)
+}
+
+// ---- files in and out ------------------------------------------------------
+
+/// Make the file that carries this device's changes to everyone else.
+fn send(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut impl Entropy) -> Res<Json> {
+    let space = open.space_mut(args)?;
+    if !space.is_member() {
+        return Err("This device has been removed from the space.".into());
+    }
+    if space.peers().is_empty() {
+        return Err("Nobody else is in this space yet.".into());
+    }
+    let bundle = space.seal(None, now, entropy);
+    // The key chain has moved on: that is saved before the file goes anywhere.
+    open.persist(store, entropy, id_of(args, "space")?)?;
+    Ok(json!({ "data": b64_encode(&bundle) }))
+}
+
+/// Take in a file from another device: a welcome, or changes.
+fn open_file(args: &Json, open: &mut Open, store: &Store, entropy: &mut impl Entropy) -> Res<Json> {
+    const NOT_OURS: &str = "That is not a Top Drawer file.";
+    let data = args.get("data").and_then(Json::as_str).ok_or(NOT_OURS)?;
+    let bytes = b64_decode(data).and_then(|b| wire::from_any(&b)).ok_or(NOT_OURS)?;
+    match wire::kind(&bytes) {
+        Some(Kind::Welcome) => {
+            let pending = open
+                .profile
+                .joining
+                .as_ref()
+                .ok_or("This file lets a device into a space, but this device is not waiting to join one.")?;
+            let card = pending.card.as_ref().ok_or("Scan the other device's code before opening the file it sent.")?;
+            let replica = pending.joining.accept(card, &bytes).map_err(say)?;
+            let id = replica.space();
+            if open.spaces.contains_key(&id) {
+                return Err("This device is already in that space.".into());
+            }
+            let name = format!("With {}", card.person);
+            let from = json!({ "person": card.person, "device": card.device });
+            store.save_space(&open.key, &replica, entropy)?;
+            open.spaces.insert(id, replica);
+            open.profile.spaces.push(SpaceEntry { id, name: name.clone() });
+            // The pairing key has done its job and goes with this.
+            open.profile.joining = None;
+            store.save_profile(&open.key, &open.profile, entropy)?;
+            Ok(json!({ "kind": "welcome", "space": id.to_string(), "name": name, "from": from }))
+        }
+        Some(Kind::Bundle) => {
+            let sender = wire::inspect(&bytes).map(|v| v.sender);
+            for (id, replica) in open.spaces.iter_mut() {
+                let first = replica.status().iter().any(|s| Some(s.replica) == sender && s.heard.is_none());
+                let receipt = match replica.open(&bytes) {
+                    Err(ReceiveError::WrongSpace) => continue,
+                    Err(e) => return Err(say(e)),
+                    Ok(receipt) => receipt,
+                };
+                store.save_space(&open.key, replica, entropy)?;
+                let name = open.profile.spaces.iter().find(|s| s.id == *id).map_or("", |s| s.name.as_str());
+                return Ok(json!({
+                    "kind": "changes",
+                    "space": id.to_string(),
+                    "name": name,
+                    "from": receipt.sender.map(|r| who(replica, r)),
+                    "changes": receipt.applied_total(),
+                    // Nothing had been heard from the sender before this.
+                    "first": first,
+                    "waiting": receipt.waiting + receipt.unknown_author,
+                    "removed": receipt.removed.iter().map(|r| who(replica, *r)).collect::<Vec<_>>(),
+                    "member": replica.is_member(),
+                }));
+            }
+            Err("This file is for a space that is not on this device.".into())
+        }
+        None => Err(NOT_OURS.into()),
+    }
+}
+
+// ---- what the interface is shown -------------------------------------------
+
+/// The most changes any one other device is still to be sent.
+pub(crate) fn to_send(space: &Replica) -> u64 {
+    space.status().iter().map(|s| s.behind).max().unwrap_or(0)
+}
+
+fn members_view(space: &Replica, name: &str) -> Json {
+    let me = space.id();
+    let mine = space.person(me);
+    let status: BTreeMap<ReplicaId, _> = space.status().into_iter().map(|s| (s.replica, s)).collect();
+    let state = space.state();
+    let mut people = Vec::new();
+    let mut removed = Vec::new();
+    for (person, person_name) in &state.people {
+        let mut devices = Vec::new();
+        for (id, info) in state.replicas.iter().filter(|(_, i)| i.person == *person) {
+            if let Some(removal) = &info.removed {
+                removed.push((removal.wall, json!({
+                    "id": id.to_string(),
+                    "person": person_name,
+                    "device": info.device,
+                    "you": *id == me,
+                    "at": removal.wall,
+                    "by": who(space, removal.by),
+                })));
+                continue;
+            }
+            let peer = status.get(id);
+            devices.push((*id != me, info.device.to_lowercase(), json!({
+                "id": id.to_string(),
+                "device": info.device,
+                "you": *id == me,
+                // When a file from it was last opened here.
+                "heard": peer.and_then(|s| s.heard),
+                // Changes held here that it is not known to have.
+                "to_send": peer.map_or(0, |s| s.behind),
+            })));
+        }
+        if devices.is_empty() {
+            continue;
+        }
+        devices.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        people.push((Some(*person) != mine, person_name.to_lowercase(), json!({
+            "id": person.to_string(),
+            "name": person_name,
+            "you": Some(*person) == mine,
+            "devices": devices.into_iter().map(|d| d.2).collect::<Vec<_>>(),
+        })));
+    }
+    people.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+    removed.sort_by_key(|r| std::cmp::Reverse(r.0));
+    json!({
+        "space": space.space().to_string(),
+        "name": name,
+        "member": space.is_member(),
+        "people": people.into_iter().map(|p| p.2).collect::<Vec<_>>(),
+        "removed": removed.into_iter().map(|r| r.1).collect::<Vec<_>>(),
+    })
+}
+
+/// A QR code as rows of `1` (dark) and `0`, without the quiet border.
+/// Lowest error correction: it is read off a clean screen, and fewer,
+/// larger squares are easier for a camera.
+fn qr(text: &str) -> Json {
+    use qrcode::{Color, EcLevel, QrCode};
+    let Ok(code) = QrCode::with_error_correction_level(text.as_bytes(), EcLevel::L) else { return Json::Null };
+    let rows: Vec<String> = code
+        .to_colors()
+        .chunks(code.width())
+        .map(|row| row.iter().map(|c| if *c == Color::Dark { '1' } else { '0' }).collect())
+        .collect();
+    json!(rows)
+}
+
+/// The core's reasons are written to follow "because"; make one a sentence.
+fn say(error: ReceiveError) -> String {
+    let text = error.to_string();
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}.", first.to_uppercase(), chars.as_str()),
+        None => text,
+    }
+}

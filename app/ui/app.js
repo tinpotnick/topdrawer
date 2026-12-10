@@ -60,6 +60,11 @@ const ICONS = {
   eyeOff: '<path d="M3 3l18 18M10.6 5.7A9.5 9.5 0 0112 5.5C18.4 5.5 22 12 22 12a17 17 0 01-3.2 4M6.3 6.3C3.6 8.2 2 12 2 12s3.6 6.5 10 6.5c1.5 0 2.8-.3 4-.8"/><path d="M9.9 9.9a3 3 0 004.2 4.2"/>',
   more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
   history: '<path d="M4 12a8 8 0 108-8 8 8 0 00-6 2.7L4 9"/><path d="M4 4v5h5M12 8v4l3 2"/>',
+  people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.5-3.2 2.8-5 6-5s5.500 1.800 6 5M16 5.200a3.200 3.200 0 010 5.600M18 14.300c1.700.700 2.700 2.300 3 4.700"/>',
+  send: '<path d="M12 15V4M7.500 8.500L12 4l4.500 4.500M5 14v4a2 2 0 002 2h10a2 2 0 002-2v-4"/>',
+  receive: '<path d="M12 4v11M7.500 10.500L12 15l4.500-4.500M5 14v4a2 2 0 002 2h10a2 2 0 002-2v-4"/>',
+  device: '<rect x="7" y="3" width="10" height="18" rx="2.500"/><path d="M11 18h2"/>',
+  check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
 };
 
 function icon(name, size = 22) {
@@ -144,14 +149,93 @@ async function copy(text, secret) {
   }
 }
 
+// Files cross to the Rust side as base64url text, already sealed.
+function toB64(bytes) {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromB64(text) {
+  return Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+}
+
+function stamp() {
+  const now = new Date();
+  const two = (n) => String(n).padStart(2, '0');
+  return `${today()}-${two(now.getHours())}${two(now.getMinutes())}`;
+}
+
+function ago(ms) {
+  const minutes = Math.round((Date.now() - ms) / 60000);
+  if (minutes < 2) return 'just now';
+  if (minutes < 60) return `${minutes} minutes ago`;
+  if (minutes < 36 * 60) return `${Math.round(minutes / 60)} hours ago`.replace(/^1 hours/, '1 hour');
+  if (minutes < 60 * 24 * 60) return `${Math.round(minutes / 1440)} days ago`;
+  return `on ${dayFormat.format(new Date(ms))}`;
+}
+
+const count = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+
+/// A QR code from rows of 1s and 0s. Always dark on white, whatever the theme.
+function qrCode(rows, label) {
+  const quiet = 4;
+  const size = rows.length + 2 * quiet;
+  let d = '';
+  rows.forEach((row, y) => {
+    for (let x = 0; x < row.length; x++) if (row[x] === '1') d += `M${x + quiet} ${y + quiet}h1v1h-1z`;
+  });
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', label);
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', d);
+  svg.append(path);
+  return h('div.qr', null, svg);
+}
+
+/// Hand a sealed file to the person to send: the share sheet on a phone,
+/// the Downloads folder on a computer.
+async function sendFile(name, data) {
+  if (!tauri) {
+    const link = h('a', { href: URL.createObjectURL(new Blob([fromB64(data)])), download: name });
+    link.click();
+    return `Downloaded as ${name}.`;
+  }
+  const done = await platform('save_file', { name, data });
+  return done.name ? `Saved as ${done.name} in ${done.place}.` : null;
+}
+
+/// Ask for a file and give its bytes to the store.
+function pickFile() {
+  return new Promise((resolve, reject) => {
+    const picker = h('input', { type: 'file' });
+    picker.addEventListener('change', async () => {
+      try {
+        const file = picker.files[0];
+        if (!file) return resolve(null);
+        if (file.size > 64 * 1024 * 1024) throw 'That file is too large to be a Top Drawer file.';
+        resolve(await call('open_file', { data: toB64(new Uint8Array(await file.arrayBuffer())) }));
+      } catch (err) {
+        reject(err);
+      }
+    });
+    picker.addEventListener('cancel', () => resolve(null));
+    picker.click();
+  });
+}
+
 function closeSheet() {
   layer.replaceChildren();
 }
 
 function sheet(title, ...content) {
-  const box = h('div.sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('h3', null, title), ...content);
+  const box = h('div.sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabIndex: -1 }, h('h3', null, title), ...content);
   layer.replaceChildren(box);
-  box.querySelector('input, select, textarea, button')?.focus();
+  // Typing starts in the first field; otherwise focus just moves inside.
+  (box.querySelector('input, select, textarea') || box).focus();
   return box;
 }
 
@@ -195,11 +279,16 @@ function draw(...parts) {
   app.replaceChildren(...parts.flat().filter((p) => p !== null && p !== undefined && p !== false));
 }
 
+/// A screen of steps: a heading, then its parts spaced evenly.
+function drawFlow(top, ...parts) {
+  draw(top, h('div.flow', null, ...parts));
+}
+
 // ---- navigation ------------------------------------------------------------
 //
 // Each screen is a history entry, so the system back button and gesture work.
 
-const screens = { home: showHome, item: showItem, edit: showEdit };
+const screens = { home: showHome, item: showItem, edit: showEdit, members: showMembers, admit: showAdmit, join: showJoin };
 
 function go(screen, params = {}, replace = false) {
   const state = { screen, ...params };
@@ -331,7 +420,22 @@ async function showHome() {
       'aria-pressed': String(s.id === space.id),
       onclick: () => { localStorage.setItem('space', s.id); render(); },
     }, s.name)),
-    h('button.chip.add', { onclick: newSpace }, '+ New space'));
+    h('button.chip.add', { onclick: addSpace }, '+ New space'));
+
+  const shared = space.devices > 1;
+  const notices = [
+    overview.joining && h('button.notice', { onclick: () => go('join') },
+      h('span.text', null, h('strong', null, 'Joining a space'),
+        overview.joining.from ? `Waiting for the file from ${overview.joining.from.person}.` : 'Not finished yet.'),
+      h('span.link', null, 'Continue')),
+    !space.member && h('div.notice.warn', null,
+      h('span.text', null, h('strong', null, 'This device was removed from this space'),
+        'It keeps what it already had. Nothing new will arrive, and changes made here go nowhere.')),
+  ];
+  const sync = shared && space.member && h('div.sync', null,
+    h(`button.btn${space.to_send > 0 ? '.primary' : ''}`, { onclick: () => sendChanges(space) }, icon('send', 18),
+      space.to_send > 0 ? `Send ${count(space.to_send, 'change')}` : 'Send'),
+    h('button.btn', { onclick: openFile }, icon('receive', 18), 'Open a file'));
 
   const coming = overview.coming_up.length > 0 && h('section.section', null,
     h('h2', null, 'Coming up'),
@@ -358,8 +462,10 @@ async function showHome() {
   };
 
   const search = h('input.search', { type: 'search', placeholder: `Search ${space.name}`, 'aria-label': `Search ${space.name}`, oninput: () => drawRows(search.value) });
-  const count = `${list.items.length} ${list.items.length === 1 ? 'item' : 'items'}`;
-  const where = space.devices === 1 ? 'only on this device' : `on ${space.devices} devices`;
+  const items = count(list.items.length, 'item');
+  const where = !shared ? 'only on this device'
+    : space.people === 1 ? `on your ${space.devices} devices`
+    : `${count(space.people, 'person', 'people')}, ${space.devices} devices`;
 
   let body;
   if (list.items.length === 0) {
@@ -376,11 +482,15 @@ async function showHome() {
       h('div.wordmark.grow', null, icon('drawer', 26), 'Top Drawer'),
       h('button.icon-btn', { 'aria-label': 'Lock', title: 'Lock', onclick: lock }, icon('lock'))),
     chips,
+    notices,
     coming,
     h('section.section', null,
       h('div.space-line', null,
-        h('p.small.soft', null, `${count} · ${where}`),
+        shared
+          ? h('button.link.plain.small', { onclick: () => go('members', { space: space.id }) }, `${items} · ${where}`)
+          : h('p.small.soft', null, `${items} · ${where}`),
         h('button.icon-btn', { 'aria-label': `More for ${space.name}`, onclick: () => spaceMenu(space) }, icon('more'))),
+      sync,
       body),
     h('button.fab', { onclick: () => pickType(space) }, icon('plus'), 'Add'));
 }
@@ -403,13 +513,243 @@ function newSpace() {
   });
 }
 
+function addSpace() {
+  sheet('New space',
+    h('div.card', null,
+      h('button.row', { onclick: newSpace }, glyph('drawer'),
+        h('span.text', null, h('div.title', null, 'Start a new space'),
+          h('div.sub.wrap', null, 'Yours alone until you let someone in.'))),
+      h('button.row', { onclick: () => go('join') }, glyph('people'),
+        h('span.text', null, h('div.title', null, 'Join a space'),
+          h('div.sub.wrap', null, 'One that somebody else, or another device of yours, already has.')))),
+    h('button.btn.wide', { onclick: closeSheet }, 'Cancel'));
+}
+
 function spaceMenu(space) {
   sheet(space.name,
-    h('p.soft.small', null, 'The name is yours alone: other people in a shared space can call it what they like.'),
-    h('button.btn.wide', {
-      onclick: () => nameSheet('Rename space', space.name, 'Save', (name) => call('rename_space', { space: space.id, name })),
-    }, 'Rename'),
+    h('div.card', null,
+      space.member && h('button.row', { onclick: () => go('admit', { space: space.id }) }, glyph('plus'),
+        h('span.text', null, h('div.title', null, 'Add a person or device'),
+          h('div.sub.wrap', null, 'They will see everything in this space.'))),
+      h('button.row', { onclick: () => go('members', { space: space.id }) }, glyph('people'),
+        h('span.text', null, h('div.title', null, 'People and devices'))),
+      h('button.row', {
+        onclick: () => nameSheet('Rename space', space.name, 'Save', (name) => call('rename_space', { space: space.id, name })),
+      }, glyph('note'),
+        h('span.text', null, h('div.title', null, 'Rename'),
+          h('div.sub.wrap', null, 'The name is yours alone. Others can call the space what they like.')))),
     h('button.btn.wide', { onclick: closeSheet }, 'Close'));
+}
+
+// ---- files between devices -------------------------------------------------
+
+async function sendChanges(space) {
+  try {
+    const file = await call('send', { space: space.id });
+    const said = await sendFile(`sync-${stamp()}.topdrawer`, file.data);
+    if (said) {
+      sheet('Now send the file',
+        h('p', null, said),
+        h('p.soft.small', null, `Send it to the others in ${space.name} any way you like: a message, an email, a shared folder. Only their devices can open it.`),
+        h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
+    }
+  } catch (err) {
+    toast(String(err));
+  }
+}
+
+function whoFrom(by) {
+  return by ? (by.you ? 'this device' : `${by.person} (${by.device})`) : 'someone';
+}
+
+/// Open a file from another device and say what it did.
+async function openFile() {
+  let got;
+  try {
+    got = await pickFile();
+  } catch (err) {
+    sheet('That file could not be opened', h('p', null, String(err)), h('button.btn.wide', { onclick: closeSheet }, 'Close'));
+    return;
+  }
+  if (!got) return;
+  localStorage.setItem('space', got.space);
+  history.replaceState({ screen: 'home' }, '');
+  await render();
+  if (got.kind === 'welcome') {
+    const space = overview.spaces.find((s) => s.id === got.space);
+    sheet(`You are in`,
+      h('p', null, `This device now has the space ${got.from.person} shares. It is called “${got.name}” here; you can rename it.`),
+      h('p.soft.small', null, `One more step: ${got.from.person} cannot read what you add until a file from this device reaches them.`),
+      h('button.btn.primary.wide', { onclick: () => { closeSheet(); sendChanges(space); } }, icon('send', 18), 'Send a file back'),
+      h('button.btn.wide', { onclick: closeSheet }, 'Later'));
+    return;
+  }
+  const lines = [
+    got.changes > 0 ? `${count(got.changes, 'change')} from ${whoFrom(got.from)}.`
+      : got.first ? `The first file from ${whoFrom(got.from)}. From now on this device can read what it sends.`
+      : `Nothing new from ${whoFrom(got.from)}.`,
+    ...got.removed.map((r) => (r.you ? 'This device has been removed from the space.' : `${r.person} (${r.device}) has been removed from the space.`)),
+    got.waiting > 0 && `${count(got.waiting, 'change')} cannot be used until an earlier file arrives.`,
+  ];
+  sheet(got.name, lines.filter(Boolean).map((l) => h('p', null, l)), h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
+}
+
+// ---- people and devices ----------------------------------------------------
+
+async function showMembers({ space }) {
+  const m = await call('members', { space });
+  const removeDevice = (person, d) => confirmSheet(`Remove ${person.name}’s ${d.device}?`,
+    'It keeps everything it already has, so change any passwords it could see. It gets nothing new once the other devices have heard, which happens as you send them files.',
+    'Remove', async () => { await call('remove_device', { space, replica: d.id }); toast('Removed'); render(); });
+
+  draw(
+    h('header.bar', null,
+      h('button.icon-btn', { 'aria-label': 'Back', onclick: () => history.back() }, icon('back')),
+      h('h1.grow', null, 'People and devices')),
+    h('p.soft.small.lead', null, `Everyone here sees everything in ${m.name}.`),
+    m.people.map((p) => h('section.section', null,
+      h('h2', null, p.you ? `${p.name} (you)` : p.name),
+      h('div.card', null, p.devices.map((d) => h('div.row', null, glyph('device'),
+        h('span.text', null, h('div.title', null, d.device),
+          h('div.sub.wrap', null, d.you ? 'This device'
+            : [d.heard ? `Last heard from ${ago(d.heard)}` : 'Nothing heard from it yet',
+               d.to_send > 0 && `${count(d.to_send, 'change')} to send`].filter(Boolean).join(' · '))),
+        !d.you && m.member && h('button.link.danger', { onclick: () => removeDevice(p, d) }, 'Remove')))))),
+    m.removed.length > 0 && h('section.section', null,
+      h('h2', null, 'Removed'),
+      h('div.card', null, m.removed.map((r) => h('div.row', null, glyph('device'),
+        h('span.text', null, h('div.title', null, `${r.person}’s ${r.device}`),
+          h('div.sub.wrap', null, `Removed ${ago(r.at)} by ${byline(r.by)}`)))))),
+    m.member && h('button.btn.wide', { onclick: () => go('admit', { space }) }, icon('plus', 18), 'Add a person or device'));
+}
+
+/// A place to give a code. The camera comes later; until then it is pasted.
+function codeEntry(label, action, onCode) {
+  const [field, code] = input(label, { long: true, placeholder: 'Paste the code here', autocapitalize: 'off', spellcheck: false });
+  code.classList.add('code');
+  const errorLine = h('p.error');
+  const form = h('form', null, field, errorLine, h('button.btn.primary.wide', { type: 'submit' }, action));
+  submit(form, errorLine, () => onCode(code.value.trim()));
+  return form;
+}
+
+function copyCode(code) {
+  return h('button.link.small', { onclick: () => copy(code) }, 'Copy the code instead');
+}
+
+function steps(current, labels) {
+  return h('ol.steps', null, labels.map((label, i) =>
+    h(`li${i < current ? '.done' : i === current ? '.now' : ''}`, null, h('span.dot', null, i < current ? icon('check', 14) : String(i + 1)), label)));
+}
+
+// Letting a device in: scan its code, say whose it is, show ours, send the file.
+let admitting = null;
+
+async function showAdmit({ space }) {
+  if (admitting?.space !== space) admitting = { space };
+  const a = admitting;
+  const name = spaceName(space);
+  const top = (step) => [
+    h('header.bar', null,
+      h('button.icon-btn', { 'aria-label': 'Back', onclick: () => history.back() }, icon('back')),
+      h('h1.grow', null, 'Add a person or device')),
+    steps(step, ['Scan theirs', 'Whose is it?', 'Show yours', 'Send the file'])];
+
+  if (!a.invite) {
+    drawFlow(top(0),
+      h('p', null, `Be in the same room. On the device you are adding, open Top Drawer, choose “+ New space”, then “Join a space”. It shows a code.`),
+      codeEntry('Their code', 'Continue', async (code) => {
+        a.read = await call('admit_read', { space, code });
+        a.invite = code;
+        a.person = a.read.people.find((p) => p.name === a.read.person)?.id || '';
+        render();
+      }));
+    return;
+  }
+
+  if (!a.done) {
+    const choices = [{ id: '', label: `Someone new: ${a.read.person}` },
+      ...a.read.people.map((p) => ({ id: p.id, label: p.you ? 'Another device of mine' : `Another device of ${p.name}’s` }))];
+    const errorLine = h('p.error');
+    const form = h('form', null,
+      h('div.card', null, choices.map((c) => h('label.row', null,
+        h('input', { type: 'radio', name: 'person', value: c.id, checked: c.id === a.person }),
+        h('span.text', null, h('div.title', null, c.label))))),
+      h('p.soft.small', null, `It will get everything in ${name}, and everything added later.`),
+      errorLine,
+      h('button.btn.primary.wide', { type: 'submit' }, 'Let it in'));
+    submit(form, errorLine, async () => {
+      const person = new FormData(form).get('person');
+      a.done = await call('admit', { space, code: a.invite, person: person || null });
+      render();
+    });
+    drawFlow(top(1),
+      h('div.item-head', null, glyph('device'),
+        h('div', null, h('h1', null, a.read.device), h('p.soft.small', null, `Says it belongs to ${a.read.person}`))),
+      a.read.already && h('p.small', null, 'This device has been let in before. Carrying on makes a fresh file for it.'),
+      form);
+    return;
+  }
+
+  const to = `${a.done.to.person}’s ${a.done.to.device}`;
+  const send = async () => {
+    try {
+      a.said = await sendFile(`welcome-${stamp()}.topdrawer`, a.done.welcome);
+      a.sent = true;
+      render();
+    } catch (err) {
+      toast(String(err));
+    }
+  };
+  drawFlow(top(a.sent ? 4 : 2),
+    h('p', null, `Scan this with ${to}.`),
+    qrCode(a.done.qr, 'This device’s code'),
+    copyCode(a.done.code),
+    h('p', null, 'Then send it the file, any way you like. Only that device can open it.'),
+    h(`button.btn.wide${a.sent ? '' : '.primary'}`, { onclick: send }, icon('send', 18), a.sent ? 'Send the file again' : 'Send the file'),
+    a.sent && a.said && h('p.small', null, a.said),
+    a.sent && h('button.btn.primary.wide', { onclick: () => { admitting = null; history.back(); } }, 'Done'),
+    h('p.soft.small', null, `When ${a.done.to.person} sends a file back, open it here. Until then you cannot read what that device adds.`));
+}
+
+// Joining: show our code, scan theirs, open the file they send.
+async function showJoin() {
+  const j = overview.joining || await call('join_start');
+  const cancel = h('button.btn.wide', { onclick: () => confirmSheet('Stop joining?', 'The code shown here stops working. You can start again at any time.', 'Stop',
+    async () => { await call('join_cancel'); history.back(); }) }, 'Stop joining');
+  const top = (step) => [
+    h('header.bar', null,
+      h('button.icon-btn', { 'aria-label': 'Back', onclick: () => history.back() }, icon('back')),
+      h('h1.grow', null, 'Join a space')),
+    steps(step, ['Show yours', 'Scan theirs', 'Open the file'])];
+
+  if (!j.from && !history.state.scan) {
+    drawFlow(top(0),
+      h('p', null, 'Be in the same room as someone who has the space. On their device they choose ⋯ then “Add a person or device”, and scan this.'),
+      qrCode(j.qr, 'This device’s joining code'),
+      copyCode(j.code),
+      h('button.btn.primary.wide', { onclick: () => go('join', { scan: true }) }, 'They have scanned it'),
+      cancel);
+    return;
+  }
+  if (!j.from) {
+    drawFlow(top(1),
+      h('p', null, 'Their device now shows a code of its own. Scan it, so this device knows whose file to trust.'),
+      codeEntry('Their code', 'Continue', async (code) => {
+        await call('join_card', { code });
+        history.replaceState({ screen: 'join' }, '');
+        render();
+      }),
+      cancel);
+    return;
+  }
+  drawFlow(top(2),
+    h('div.item-head', null, glyph('device'),
+      h('div', null, h('h1', null, `${j.from.person}’s ${j.from.device}`), h('p.soft.small', null, 'will send a file to this device'))),
+    h('p', null, 'When it arrives, open it here. It works only on this device, and only once.'),
+    h('button.btn.primary.wide', { onclick: openFile }, icon('receive', 18), 'Open the file'),
+    h('button.btn.wide', { onclick: async () => { await call('join_start', { fresh: true }); render(); } }, 'Start again with a new code'),
+    cancel);
 }
 
 function pickType(space) {

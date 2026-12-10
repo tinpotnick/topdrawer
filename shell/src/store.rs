@@ -16,7 +16,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use topdrawer_core::vault::{self, Key, Stretch};
-use topdrawer_core::{Entropy, Replica, SpaceId};
+use topdrawer_core::{Card, Entropy, Joining, Replica, SpaceId};
 
 /// The store key sealed under a passphrase.
 const KEY_FILE: [u8; 4] = *b"TDK1";
@@ -49,6 +49,18 @@ pub struct Profile {
     pub device: String,
     /// In display order.
     pub spaces: Vec<SpaceEntry>,
+    /// A space this device is part way through joining.
+    #[serde(default)]
+    pub joining: Option<PendingJoin>,
+}
+
+/// Between showing an invite and opening the welcome (SPEC.md §7.4).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PendingJoin {
+    /// Holds the one-time pairing key.
+    pub joining: Joining,
+    /// The member's card, once scanned.
+    pub card: Option<Card>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

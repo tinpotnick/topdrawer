@@ -306,3 +306,154 @@ fn it_locks_itself_when_left_alone() {
     shell.call("unlock", &json!({ "passphrase": "correct horse" }), later).unwrap();
     assert!(shell.call("space", &list, later + minute).is_ok());
 }
+
+// ---- two devices -----------------------------------------------------------
+
+fn setup_as(shell: &mut Shell<OsEntropy>, person: &str, device: &str) -> String {
+    let args = json!({ "person": person, "device": device, "space": "Mine", "passphrase": "correct horse" });
+    shell.call("setup", &args, NOW).unwrap();
+    first_space(shell)
+}
+
+fn text(value: &Json) -> String {
+    value.as_str().unwrap().to_string()
+}
+
+/// Bob lets Bobbette into `space`. Returns her id for the space.
+fn pair(bob: &mut Shell<OsEntropy>, space: &str, other: &mut Shell<OsEntropy>, person: Option<&str>) -> String {
+    let invite = other.call("join_start", &json!({}), NOW).unwrap();
+    let read = bob.call("admit_read", &json!({ "space": space, "code": invite["code"] }), NOW).unwrap();
+    assert_eq!(read["already"], false);
+    let admitted = bob.call("admit", &json!({ "space": space, "code": invite["code"], "person": person }), NOW).unwrap();
+    other.call("join_card", &json!({ "code": admitted["code"] }), NOW).unwrap();
+    let joined = other.call("open_file", &json!({ "data": admitted["welcome"] }), NOW).unwrap();
+    assert_eq!(joined["kind"], "welcome");
+    assert_eq!(joined["space"], space);
+    text(&joined["space"])
+}
+
+/// Carry one file from `from` to `to`.
+fn carry(from: &mut Shell<OsEntropy>, to: &mut Shell<OsEntropy>, space: &str) -> Json {
+    let file = from.call("send", &json!({ "space": space }), NOW).unwrap();
+    to.call("open_file", &json!({ "data": file["data"] }), NOW).unwrap()
+}
+
+#[test]
+fn pairing_and_passing_changes() {
+    let (a, b) = (Dir::new("pair-a"), Dir::new("pair-b"));
+    let (mut bob, mut bobbette) = (a.shell(), b.shell());
+    let space = setup_as(&mut bob, "Bob", "Laptop");
+    setup_as(&mut bobbette, "Bobbette", "Phone");
+    add(&mut bob, &space, "login", &[("title", "text", "Council tax"), ("password", "secret", "hunter2")]);
+    assert!(bob.call("send", &json!({ "space": space }), NOW).unwrap_err().contains("Nobody else"));
+
+    // The codes are QR codes of a size a phone reads easily.
+    let invite = bobbette.call("join_start", &json!({}), NOW).unwrap();
+    let rows = invite["qr"].as_array().unwrap();
+    assert!(rows.len() <= 57, "invite QR is {} modules wide", rows.len());
+    assert!(rows.iter().all(|r| r.as_str().unwrap().len() == rows.len()));
+    // Asking again shows the same invite; it survives a lock.
+    assert_eq!(bobbette.call("join_start", &json!({}), NOW).unwrap()["code"], invite["code"]);
+    assert_eq!(bobbette.call("overview", &json!({}), NOW).unwrap()["joining"]["code"], invite["code"]);
+
+    // Each code is refused where the other belongs.
+    assert!(bobbette.call("join_card", &json!({ "code": invite["code"] }), NOW).unwrap_err().contains("joining code"));
+    assert!(bob.call("admit_read", &json!({ "space": space, "code": "hello" }), NOW).unwrap_err().contains("not a Top Drawer code"));
+
+    pair(&mut bob, &space, &mut bobbette, None);
+    let overview = bobbette.call("overview", &json!({ "today": TODAY }), NOW).unwrap();
+    assert!(overview["joining"].is_null());
+    let joined = &overview["spaces"][1];
+    assert_eq!((joined["name"].as_str(), joined["items"].as_u64(), joined["people"].as_u64()), (Some("With Bob"), Some(1), Some(2)));
+
+    // She has what Bob had, secret included.
+    let list = bobbette.call("space", &json!({ "space": space }), NOW).unwrap();
+    let item = text(&list["items"][0]["id"]);
+    assert_eq!(bobbette.call("reveal", &json!({ "space": space, "item": item, "field": "password" }), NOW).unwrap(), "hunter2");
+
+    // Her first file back lets Bob read her; then changes go both ways.
+    let set = json!([{ "name": "password", "kind": "secret", "value": "correct-battery" }]);
+    bobbette.call("save_item", &json!({ "space": space, "item": item, "set": set }), NOW + 1000).unwrap();
+    let got = carry(&mut bobbette, &mut bob, &space);
+    assert_eq!((got["kind"].as_str(), got["from"]["person"].as_str()), (Some("changes"), Some("Bobbette")));
+    assert_eq!(got["first"], true);
+    assert!(got["changes"].as_u64().unwrap() >= 1);
+    assert_eq!(bob.call("reveal", &json!({ "space": space, "item": item, "field": "password" }), NOW).unwrap(), "correct-battery");
+
+    add(&mut bob, &space, "note", &[("title", "text", "Bins"), ("body", "text", "Tuesday")]);
+    // One change for each field written, and one for the type.
+    assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["to_send"], 3);
+    carry(&mut bob, &mut bobbette, &space);
+    assert_eq!(bobbette.call("space", &json!({ "space": space }), NOW).unwrap()["items"].as_array().unwrap().len(), 2);
+    // Bob learns she has it from her next file.
+    assert_eq!(carry(&mut bobbette, &mut bob, &space)["first"], false);
+    assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["to_send"], 0);
+
+    // All of it is still there after a restart.
+    let mut bobbette = b.shell();
+    bobbette.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap();
+    assert_eq!(bobbette.call("space", &json!({ "space": space }), NOW).unwrap()["items"].as_array().unwrap().len(), 2);
+
+    // A file for a space this device is not in, and a file that is not ours.
+    let (c, mut carol) = { let d = Dir::new("pair-c"); let s = d.shell(); (d, s) };
+    setup_as(&mut carol, "Carol", "Tablet");
+    let file = bob.call("send", &json!({ "space": space }), NOW).unwrap();
+    assert!(carol.call("open_file", &json!({ "data": file["data"] }), NOW).unwrap_err().contains("not on this device"));
+    assert!(carol.call("open_file", &json!({ "data": "aGVsbG8" }), NOW).unwrap_err().contains("not a Top Drawer file"));
+    drop(c);
+}
+
+#[test]
+fn members_and_removing_a_device() {
+    let (a, b, c) = (Dir::new("mem-a"), Dir::new("mem-b"), Dir::new("mem-c"));
+    let (mut laptop, mut phone, mut bobbette) = (a.shell(), b.shell(), c.shell());
+    let space = setup_as(&mut laptop, "Bob", "Laptop");
+    setup_as(&mut phone, "Bob", "Phone");
+    setup_as(&mut bobbette, "Bobbette", "Phone");
+
+    // Bob's phone is another device of Bob's; Bobbette is someone new.
+    let me = laptop.call("members", &json!({ "space": space }), NOW).unwrap();
+    let bob_id = text(&me["people"][0]["id"]);
+    pair(&mut laptop, &space, &mut phone, Some(&bob_id));
+    pair(&mut laptop, &space, &mut bobbette, None);
+
+    let members = laptop.call("members", &json!({ "space": space }), NOW).unwrap();
+    let people = members["people"].as_array().unwrap();
+    assert_eq!(people.len(), 2);
+    assert_eq!((people[0]["name"].as_str(), people[0]["you"].as_bool()), (Some("Bob"), Some(true)));
+    let devices: Vec<_> = people[0]["devices"].as_array().unwrap().iter().map(|d| (d["device"].as_str().unwrap(), d["you"] == true)).collect();
+    assert_eq!(devices, [("Laptop", true), ("Phone", false)]);
+    assert_eq!(people[1]["name"], "Bobbette");
+    assert!(people[1]["devices"][0]["heard"].is_null());
+
+    // Everyone hears from everyone.
+    for _ in 0..2 {
+        carry(&mut phone, &mut laptop, &space);
+        carry(&mut bobbette, &mut laptop, &space);
+        let file = laptop.call("send", &json!({ "space": space }), NOW).unwrap();
+        phone.call("open_file", &json!({ "data": file["data"] }), NOW).unwrap();
+        bobbette.call("open_file", &json!({ "data": file["data"] }), NOW).unwrap();
+    }
+    let members = laptop.call("members", &json!({ "space": space }), NOW).unwrap();
+    assert_eq!(members["people"][1]["devices"][0]["heard"], NOW);
+
+    // The phone is lost. It cannot remove itself; the laptop removes it.
+    let phone_id = text(&members["people"][0]["devices"][1]["id"]);
+    let laptop_id = text(&members["people"][0]["devices"][0]["id"]);
+    assert!(laptop.call("remove_device", &json!({ "space": space, "replica": laptop_id }), NOW).unwrap_err().contains("cannot remove itself"));
+    laptop.call("remove_device", &json!({ "space": space, "replica": phone_id }), NOW).unwrap();
+    let members = laptop.call("members", &json!({ "space": space }), NOW).unwrap();
+    assert_eq!(members["people"][0]["devices"].as_array().unwrap().len(), 1);
+    assert_eq!((members["removed"][0]["device"].as_str(), members["removed"][0]["by"]["you"].as_bool()), (Some("Phone"), Some(true)));
+
+    // What the laptop writes next reaches Bobbette and not the phone.
+    add(&mut laptop, &space, "note", &[("title", "text", "New alarm code"), ("body", "text", "4471")]);
+    let file = laptop.call("send", &json!({ "space": space }), NOW).unwrap();
+    let got = bobbette.call("open_file", &json!({ "data": file["data"] }), NOW).unwrap();
+    assert_eq!(got["removed"][0]["device"], "Phone");
+    assert!(phone.call("open_file", &json!({ "data": file["data"] }), NOW).is_err());
+    // And the laptop takes nothing more from it.
+    add(&mut phone, &space, "note", &[("title", "text", "From the thief")]);
+    let file = phone.call("send", &json!({ "space": space }), NOW).unwrap();
+    assert!(laptop.call("open_file", &json!({ "data": file["data"] }), NOW).unwrap_err().contains("removed"));
+}

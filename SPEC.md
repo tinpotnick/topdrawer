@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.9 (2026-12-09). Everything here is open to change.
+Status: draft 0.10 (2026-12-10). Everything here is open to change.
 
 ## 1. The idea
 
@@ -752,7 +752,33 @@ but its own files (content security policy), and the Android app requests
 no network permission at all: it cannot reach the internet, by construction
 and checkably.
 
+**As built (app step 2).** Pairing and membership are in the app, following
+§7.4 from both sides. The joining device shows its invite as a QR code; the
+member reads it, says whether it is a new person or another device of
+someone already there, admits it, shows its own card as a QR code and hands
+over the welcome file. The app can also make and open the ordinary sync
+file, since a joined space is no use until one has gone each way. Files
+leave through the share sheet on Android and are saved to the Downloads
+folder on a desktop; they come in through the system file picker. *Open
+with* and being a share target come with step 3.
+
+**Not built: reading a code with the camera.** For now a code is copied on
+one device and pasted on the other, which is enough to work on the screens
+and is how two copies on one desktop are paired. It is also a hole in
+"QR only": a pasted code could have come from anywhere. Pasting goes, or
+is confined to development builds, once the camera is in. A desktop has no
+camera path planned at all (Q10).
+
+The profile holds a join in progress, pairing key included, so an invite
+survives the app being closed between showing the code and opening the
+welcome. A joined space is named "With <the member's person>" on the
+joining device until renamed.
+
 Test results so far:
+
+- 2026-12-10, Android 16 emulator: the welcome file went out through the
+  share sheet and a second device (the development bridge) joined with it;
+  the sync file it sent back was opened through the system file picker.
 
 - 2026-12-08, WhatsApp, Android (older phone), sent as a document, there and
   back: bytes identical (SHA-256 match), file name and `.topdrawer` extension
@@ -788,10 +814,16 @@ restore, backups held by other members, and an encrypted local store. What
 is left is the app, and these gaps:
 
 - No independent review (§7.7). Nothing here should hold real secrets yet.
-- The app is at step 1 of 4: it keeps spaces and items on one device behind
-  the device's lock (§4.4, §9). Still to come, in order: pairing by QR code
-  and the members screen; sending and receiving through the share sheet;
-  backup, restore and the emergency sheet.
+- The app is at step 2 of 4: spaces and items behind the device's lock
+  (§4.4), pairing, the people and devices screen, removing a device, and
+  sync files out and in by hand (§9). Still to come, in order: reading
+  codes with the camera; *Open with* and receiving a shared file; backup,
+  restore and the emergency sheet.
+- Codes are pasted, not scanned (§9).
+- The count of changes waiting to be sent is in protocol changes, not
+  items: a new note with a title and a body is three.
+- A device that has been removed keeps a dead copy of the space, with no
+  way yet to take it off the device.
 - The Android unlock was tested on an emulator running Android 16 with a
   PIN. Not yet tested: a real phone, a real fingerprint, and the path for
   Android 10 and earlier.
@@ -799,7 +831,6 @@ is left is the app, and these gaps:
   the app stays open, and other apps may read it sooner.
 - No reminders (notifications) for renewal dates yet; the app lists what is
   coming up when opened.
-- The invite and card are text; the app will show them as QR codes.
 - No attachments (§5.7), and with them no database (§4.4).
 - Old history and tombstones are never dropped.
 - No emergency sheet (§8.4): it needs printing and a QR code, so it belongs
@@ -856,6 +887,20 @@ Chosen while building the app's first step, open to being overruled:
 - Removing the phone's screen lock loses that device's copy (§4.4).
 - Starter types are policy, login, identity document and note; `document`
   waits for attachments.
+
+Chosen while building the app's second step, open to being overruled:
+
+- A new person sets the app up first (getting a private space), then joins
+  from "+ New space"; there is no separate join-only first run.
+- Codes use the lowest QR error correction: they are read off a clean
+  screen, and it keeps the invite to 57 squares a side.
+- On a desktop a file to send is saved in the Downloads folder, never over
+  an existing file.
+
+- Q10. A desktop joining, or admitting, cannot scan a code. Options: use a
+  webcam; show a short code to compare by eye on both screens after a paste;
+  or allow a desktop to join only as a second device of someone whose phone
+  is already in. Undecided.
 
 - Q9. *Open with* under Tauri: works on Android from WhatsApp and Slack
   (§9). Open: which file types to register for instead of everything, and
