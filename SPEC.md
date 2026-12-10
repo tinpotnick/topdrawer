@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.10 (2026-12-10). Everything here is open to change.
+Status: draft 0.11 (2026-12-10). Everything here is open to change.
 
 ## 1. The idea
 
@@ -905,3 +905,120 @@ Chosen while building the app's second step, open to being overruled:
 - Q9. *Open with* under Tauri: works on Android from WhatsApp and Slack
   (§9). Open: which file types to register for instead of everything, and
   iOS, which needs a Mac to build.
+
+## 13. Look and feel
+
+This section covers how the app looks and feels. It does not change what the
+screens do; functional changes to the screens come in a later pass and are
+listed at the end so they are not lost.
+
+### 13.1 Who it is for and what they do
+
+Two people in a household, one of whom did not choose the app. It is opened
+a few times a month, often on a phone, often while doing something else: on
+hold to an insurer, at a counter, filling in a form.
+
+In order of how often:
+
+1. Find an item and read or copy one value from it.
+2. See what is due soon.
+3. Add or change an item.
+4. Send changes, or open a file someone sent.
+5. Add a person or a device (a handful of times, ever).
+
+The look serves 1 to 3. Tasks 4 and 5 must be clear, but they should not
+shape the main screens.
+
+### 13.2 What is wrong with the look as built
+
+The first build was made to prove the layers worked. Its look is dated for
+specific reasons:
+
+- Every group is a box with a border, a shadow and a hairline between each
+  row. Three devices are doing one job.
+- Section headings are small, grey, uppercase and letter-spaced.
+- Type is one size nearly everywhere, so nothing leads the eye. The screen
+  title is barely larger than a row.
+- Every button is the same outlined grey box; the one that matters does not
+  stand out enough.
+- The palette is cream paper with a muted teal. It reads as soft and low in
+  contrast.
+- Nothing moves. Screens and sheets swap in an instant, so the app feels
+  like a web page.
+- It uses whatever font the system has, so it looks different, and plainer,
+  on each device.
+
+### 13.3 Principles
+
+1. **Content first.** The item names and values are the interface. Chrome
+   (bars, boxes, labels) is removed until something is missing without it.
+2. **Hierarchy by type, not by boxes.** Large, confident titles; clear steps
+   in size and weight between title, row and detail; space, not lines,
+   between groups.
+3. **Tone separates surfaces.** A surface differs from the page by a small
+   step in tone. No borders and no shadows except on things that float over
+   the page (sheets, the toast).
+4. **One accent, used for one thing.** The accent colour means "this is the
+   main action here". Status colours (due soon, overdue, clash) are the only
+   other colours.
+5. **Made for a thumb.** Main actions sit in the bottom third of the screen.
+   Touch targets are at least 48 px.
+6. **Movement explains.** Opening an item, going back and raising a sheet
+   each have a short transition (about 200 ms) that shows where things came
+   from. No decoration. All of it is off when the device asks for reduced
+   motion.
+7. **Calm about security.** No padlocks, shields or warnings in normal use.
+   Trust comes from the app being plain and precise. Warnings appear only
+   when something needs doing.
+8. **Light and dark are equals.** Both are designed, neither is derived, and
+   the app follows the device.
+
+### 13.4 Fixed points
+
+These hold whichever direction is chosen:
+
+- **One typeface, shipped inside the app.** The app has no network
+  permission (§9), so the font is bundled. It must be free to ship, have
+  tabular figures for dates and amounts, and have a clear companion for
+  secrets, where `0`/`O` and `1`/`l`/`I` cannot be confused.
+- **Text contrast of at least 4.5:1** in both themes, and the layout holds
+  when the device's text size is raised to 200%.
+- **Secrets are in the monospace face** and masked until revealed.
+- **QR codes are always black on white** with their quiet zone, in both
+  themes.
+- **Plain CSS and no framework.** It must look the same in Android's WebView
+  and the desktop webviews, so nothing that only one of them supports.
+- **Words stay plain.** Short sentences, no jargon, no exclamation marks.
+  "Space", "person", "device", "file" and "code" are the only terms a user
+  has to learn.
+
+### 13.5 Directions to choose between
+
+Three directions are to be mocked up as clickable pages with made-up data,
+covering the same five screens: the list, one item, editing an item, a
+sheet, and a pairing step with a QR code. One is chosen, or parts are
+combined, before the app is restyled.
+
+- **A. Quiet.** Near-monochrome. Very large titles, generous space, almost no
+  chrome. The accent appears only on the main action. Closest in feel to a
+  good notes or task app.
+- **B. Warm.** Each space has its own colour, which tints its screens.
+  Softer, rounder, friendlier; reads as "ours" more than "a tool".
+- **C. Of the phone.** Follows Android's current design language closely, so
+  it feels like one of the phone's own apps. Least distinctive, most
+  familiar.
+
+Undecided: which direction; which typeface; whether the app should have a
+mark of its own beyond the drawer glyph.
+
+### 13.6 Kept for the functional pass
+
+Noted while writing this, deliberately not changed yet:
+
+- Spaces are a row of chips across the top; that will not hold many spaces
+  or long names.
+- Sending and opening files are two equal buttons on the main screen,
+  although they are task 4.
+- "What is due soon" (task 2) has no view of its own across spaces.
+- The device glyph is always a phone.
+- Change counts are protocol changes, not items (§10).
