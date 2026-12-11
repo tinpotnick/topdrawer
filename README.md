@@ -193,6 +193,10 @@ permission.
 Not yet done there: signing for any platform, release builds for Android,
 and iOS. The Mac and Windows builds have never been run on a real machine.
 
+## Licence
+
+MIT; see `LICENSE`.
+
 The recovery phrase words are the EFF long word list (`core/src/words.txt`),
 by the Electronic Frontier Foundation, CC BY 3.0.
 
