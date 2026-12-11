@@ -155,5 +155,7 @@ by the Electronic Frontier Foundation, CC BY 3.0.
 
 ## Design mock-ups
 
-Open `design/index.html` in a browser. It shows three candidate looks side by
-side with made-up data (SPEC.md §13.5). Nothing in it is app code.
+Open `design/looks.html` in a browser. It shows three candidate looks side by
+side with made-up data (SPEC.md §13.5). Nothing in it is app code. It is one
+self-contained file built from the others by `python3 design/build.py`, so it
+also opens in a sandboxed (Flatpak) browser.
