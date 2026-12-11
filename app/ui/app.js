@@ -677,8 +677,8 @@ function drawSide(state) {
     h('div.side-gap'),
     button('drawer', 'Backup', () => go('backup'), { 'aria-current': String(['backup', 'words', 'paper', 'restore'].includes(state.screen)) }),
     button('receive', 'Open a file', openFile),
-    button('plus', 'Bring in from another app', bringIn),
-    button('send', 'Take a copy out', takeOut),
+    button('plus', 'Import', bringIn),
+    button('send', 'Export', takeOut),
     button('lock', 'Lock', lock),
     h('div.side-who', null, `${overview.person} · ${overview.device}`));
 }
@@ -764,11 +764,13 @@ async function showHome(state = {}) {
         h('span', null, b.made ? 'Make a new one when you have a minute.' : 'If this device is lost, what is only on it is lost too.')),
       h('span.go', null, b.made ? 'Backup' : 'Set up')));
   }
-  const sync = shared && space.member && h('div.nudge', null, glyph('send'),
+  // Only when there is something to send. Opening a file is under ☰ (or in
+  // the first column), and a file with nothing new can still be sent from ⋯.
+  const sync = shared && space.member && space.to_send > 0 && h('div.nudge', null, glyph('send'),
     h('div.text', null,
-      h('strong', null, space.to_send > 0 ? `${count(space.to_send, 'change')} to send` : 'Nothing new to send'),
-      h('button.link', { onclick: openFile }, 'Open a file someone sent')),
-    h(`button.go${space.to_send > 0 ? '' : '.plain'}`, { onclick: () => sendChanges(space) }, 'Send'));
+      h('strong', null, `${count(space.to_send, 'change')} to send`),
+      h('span', null, 'The others do not have them yet.')),
+    h('button.go', { onclick: () => sendChanges(space) }, 'Send'));
 
   const coming = overview.coming_up.length > 0 && h('section.section', null,
     h('h2', null, 'Coming up'),
@@ -921,6 +923,11 @@ function spaceMenu(space) {
           h('div.sub.wrap', null, 'They will see everything in this space.'))),
       h('button.row', { onclick: () => go('members', { space: space.id }) }, glyph('people'),
         h('span.text', null, h('div.title', null, 'People and devices'))),
+      space.member && space.devices > 1 && h('button.row', { onclick: () => { closeSheet(); sendChanges(space); } }, glyph('send'),
+        h('span.text', null, h('div.title', null, 'Send a file'),
+          h('div.sub.wrap', null, space.to_send > 0
+            ? `${count(space.to_send, 'change')} the others do not have yet.`
+            : 'Nothing new, but it tells the others this device is up to date.'))),
       h('button.row', {
         onclick: () => nameSheet('Rename space', space.name, 'Save', (name) => call('rename_space', { space: space.id, name })),
       }, glyph('note'),
@@ -944,11 +951,11 @@ function deviceMenu() {
         h('span.text', null, h('div.title', null, 'Open a file'),
           h('div.sub.wrap', null, 'One that someone sent you, or a backup.'))),
       h('button.row', { onclick: bringIn }, glyph('plus'),
-        h('span.text', null, h('div.title', null, 'Bring in from another app'),
+        h('span.text', null, h('div.title', null, 'Import'),
           h('div.sub.wrap', null, 'Passwords and more from 1Password, a browser, or another password app.'))),
       h('button.row', { onclick: takeOut }, glyph('send'),
-        h('span.text', null, h('div.title', null, 'Take a copy out'),
-          h('div.sub.wrap', null, 'A file another app can read.'))),
+        h('span.text', null, h('div.title', null, 'Export'),
+          h('div.sub.wrap', null, 'A file another password app can read.'))),
       h('button.row', { onclick: lock }, glyph('lock'),
         h('span.text', null, h('div.title', null, 'Lock')))),
     h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
@@ -1308,7 +1315,7 @@ function skippedList(skipped) {
 }
 
 function bringIn() {
-  sheet('Bring in from another app',
+  sheet('Import from another app',
     h('p', null, 'In the other app, look for “Export”. Top Drawer reads:'),
     h('ul.plain-list', null,
       h('li', null, h('strong', null, 'Credential Exchange'), ' files, the shared standard'),
@@ -1330,7 +1337,7 @@ async function bringInFile(data) {
   const found = await call('import_read', { data });
   const from = found.from && found.from !== found.format ? `${found.from} (${found.format})` : found.format;
   if (found.count === 0) {
-    sheet('Nothing to bring in', h('p', null, `That ${from} file has nothing in it that Top Drawer can take.`), skippedList(found.skipped), closeButton());
+    sheet('Nothing to import', h('p', null, `That ${from} file has nothing in it that Top Drawer can take.`), skippedList(found.skipped), closeButton());
     return;
   }
   const here = currentSpace();
@@ -1346,20 +1353,20 @@ async function bringInFile(data) {
     errorLine,
     h('div.actions', null,
       h('button.btn', { type: 'button', onclick: closeSheet }, 'Cancel'),
-      h('button.btn.primary', { type: 'submit' }, `Bring in ${found.count}`)));
+      h('button.btn.primary', { type: 'submit' }, `Import ${found.count}`)));
   submit(form, errorLine, async () => {
     const done = await call('import', { space: where.value, data });
     localStorage.setItem('space', where.value);
     history.replaceState({ screen: 'home' }, '');
     await render();
-    sheet('Brought in',
+    sheet('Imported',
       h('p', null, [`${count(done.added, 'thing')} added.`, done.already > 0 && ` ${done.already} ${done.already === 1 ? 'was' : 'were'} already here.`]),
       skippedList(done.skipped),
       h('div.nudge.warn', null, h('div.text', null, h('strong', null, 'Now delete the file'),
         h('span', null, 'It is not locked. Delete it from your downloads, and from anywhere you sent it.'))),
       h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
   });
-  sheet('Bring these in?', form);
+  sheet('Import these?', form);
 }
 
 function takeOut() {
@@ -1376,7 +1383,7 @@ function takeOut() {
     h('label.field', null, h('span', null, 'What'), what),
     h('label.field', null, h('span', null, 'Kind of file'), kind),
     h('div.nudge.warn', null, h('div.text', null, h('strong', null, 'The file is not locked'),
-      h('span', null, 'Anyone who gets it can read every password in it. Bring it into the other app, then delete it. For a spare copy, use Backup instead.'))),
+      h('span', null, 'Anyone who gets it can read every password in it. Import it into the other app, then delete it. For a spare copy, use Backup instead.'))),
     errorLine,
     h('div.actions', null,
       h('button.btn', { type: 'button', onclick: closeSheet }, 'Cancel'),
@@ -1396,7 +1403,7 @@ function takeOut() {
         : 'Delete it once the other app has it.'),
       h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
   });
-  sheet('Take a copy out', form);
+  sheet('Export', form);
 }
 
 // ---- people and devices ----------------------------------------------------

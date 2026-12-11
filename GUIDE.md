@@ -30,8 +30,8 @@ This guide describes the phone. On a computer, or any window wide enough,
 the same things are laid out side by side:
 
 - **On the left**: your spaces, **New space**, and the things that belong to
-  the whole device: **Backup**, **Open a file**, **Bring in from another
-  app**, **Take a copy out** and **Lock**. Where this guide says "press ☰",
+  the whole device: **Backup**, **Open a file**, **Import**, **Export** and
+  **Lock**. Where this guide says "press ☰",
   look here.
 - **In the middle**: what is in the space, with the search box and the
   **Add** button at the top. Where this guide says "press +", use **Add**.
@@ -168,11 +168,11 @@ left. Press the copy button and paste it into the website.
 In a shared space, everyone in the space gets the same codes, so either of
 you can sign in. If the phone is lost, the codes are not lost with it.
 
-## Bringing things in from another app
+## Importing from another app
 
 If your passwords are in another app or in your browser, you do not have to
 type them again. In the other app, find **Export** and save a file. Then in
-Top Drawer press **☰**, **Bring in from another app**, and choose the file.
+Top Drawer press **☰**, **Import**, and choose the file.
 
 Top Drawer reads three kinds of file:
 
@@ -185,22 +185,22 @@ Top Drawer reads three kinds of file:
 Before anything is added, Top Drawer shows what it found and asks which
 space to put it in. It also lists anything it cannot take, by name, so
 nothing goes missing without you knowing. Passkeys and attached files are
-the usual ones: they stay in the app they came from. Bringing the same file
-in twice does not make copies.
+the usual ones: they stay in the app they came from. Importing the same file
+twice does not make copies.
 
 **Delete the file afterwards.** These files are not locked. Anyone who gets
 one can read every password in it.
 
-## Taking a copy out
+## Exporting
 
-Nothing you put in Top Drawer is stuck here. Press **☰**, then **Take a
-copy out**, and choose:
+Nothing you put in Top Drawer is stuck here. Press **☰**, then **Export**,
+and choose:
 
 - **Credential Exchange** for everything, to move to another password app.
 - **CSV** for logins only, which almost any app can read. Top Drawer tells
   you how many things could not go in it.
 
-This file is not locked either. Bring it into the other app, then delete
+This file is not locked either. Import it into the other app, then delete
 it. On a phone, Top Drawer removes its own copy ten minutes after you share
 it, so send it on straight away; the copy in the app you sent it to is
 yours to delete. If what you want is a spare copy, use **Backup**, which is locked.
@@ -226,9 +226,15 @@ The same steps add a second device of your own.
 
 ## Keeping each other up to date
 
-Changes do not travel by themselves. When a shared space says it has changes
-to send, press **Send** and pass the file on by message, email or a shared
-folder. The other person presses **Open a file someone sent**.
+Changes do not travel by themselves. When a shared space has changes the
+others do not have yet, it says so at the top: press **Send** and pass the
+file on by message, email or a shared folder. One file does for everyone in
+the space and all their devices. The other person presses **☰**, then
+**Open a file**.
+
+When there is nothing new the Send strip is not shown. You can still send a
+file from **⋯**, **Send a file**: it tells the others that this device is up
+to date, so their files stop repeating what you already have.
 
 On a phone there is a shorter way: tap the file in the message, choose
 **Open with**, then **Top Drawer**.
@@ -369,11 +375,11 @@ hands, change the passwords it could see.
   are looked at on the device and not kept. A picture you choose yourself,
   such as a screenshot of a code, stays wherever you saved it: delete it
   afterwards, because anyone with that picture can make your codes.
-- **Files from other apps, and copies you take out.** These are plain
-  files that anyone can read. Top Drawer cannot protect them: it reads one
-  when you bring it in and keeps nothing but the items, and the file itself
-  stays wherever you saved it until you delete it. The same goes for a file
-  you make with **Take a copy out**.
+- **Files you import and files you export.** These are plain files that
+  anyone can read. Top Drawer cannot protect them: it reads one when you
+  import it and keeps nothing but the items, and the file itself stays
+  wherever you saved it until you delete it. The same goes for a file you
+  make with **Export**.
 - **Your Downloads folder, on a computer.** Top Drawer looks there for
   files whose names end in `.topdrawer`, so it can offer to open them. It
   reads their names and dates, and opens one only when you say so. It does
@@ -384,7 +390,7 @@ hands, change the passwords it could see.
 - **A file you have just shared from a phone.** Top Drawer keeps its own
   copy for a short while so the other app can read it: up to an hour for a
   backup or a file for another device (both locked), ten minutes for an
-  unlocked copy you took out. It is in Top Drawer's private storage, which
+  unlocked file you exported. It is in Top Drawer's private storage, which
   other apps cannot read, and is then removed.
 - **A backup file is only as safe as your recovery words.** Anyone who has
   both the file and the words can read everything. Someone holding only the

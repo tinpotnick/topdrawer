@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.25 (2026-12-11). Everything here is open to change.
+Status: draft 0.26 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1123,6 +1123,14 @@ drive. Those all take a pasted file. So, decided 2026-12-11:
   also proposed and set aside for now. Either may come back; the files are
   encrypted, so the carrier need not be trusted.
 
+- The *Send* strip on a space shows only when another device lacks
+  changes. *Open a file* is not repeated there: it is under ☰ or in the
+  first column. A file with nothing new, which still acknowledges what
+  this device has received, is sent from the space's ⋯ menu.
+- Wording (2026-12-11): *Import* and *Export*, not "Bring in from another
+  app" and "Take a copy out". They are the words the other apps use, and
+  the ones people look for.
+
 Checked: the screens, with the platform layer faked. Not yet run for real:
 the clipboard (in particular under Wayland, and whether each web app
 accepts the paste), the Downloads listing, the bin, and dropping a file on
@@ -1138,7 +1146,7 @@ tablet on its side gets it too.
 
 - **Left, in the space's colour**: the spaces with their item counts, *New
   space*, and below them what belongs to the whole device: Backup, Open a
-  file, Bring in from another app, Take a copy out, Lock, and whose device
+  file, Import, Export, Lock, and whose device
   this is. This replaces the row of chips and the ☰ sheet, and has room for
   many spaces.
 - **Middle**: the space: its name, who it is shared with, ⋯ and *Add*, then
