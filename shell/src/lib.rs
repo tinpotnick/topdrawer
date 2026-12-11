@@ -10,6 +10,7 @@ mod code;
 mod cover;
 mod exchange;
 mod generate;
+mod money;
 mod people;
 mod store;
 mod template;
@@ -546,6 +547,7 @@ fn parse_value(name: &str, kind: &str, raw: &str) -> Res<Value> {
             day_number(raw).ok_or_else(|| format!("\"{raw}\" is not a date ({name})."))?;
             Value::Date(raw.into())
         }
+        "money" => money::parse_value(name, raw)?,
         "int" => Value::Int(raw.parse().map_err(|_| format!("\"{raw}\" is not a whole number ({name})."))?),
         other => return Err(format!("Unknown kind of field \"{other}\".")),
     })
@@ -578,7 +580,12 @@ fn summary(item: &Item) -> Option<String> {
     let field = template(item.item_type())?.summary;
     match item.value(field)? {
         Value::Secret(_) => None,
-        other => Some(first_line(&other.display())).filter(|s| !s.is_empty()),
+        other => {
+            let line = first_line(&other.display());
+            // "£9.99 a month", when the cost is an amount and "Paid" is set.
+            let paid = money::every(item).filter(|_| field == "cost" && money::Money::parse(&line).is_some());
+            Some(paid.map_or(line.clone(), |every| format!("{line} {every}"))).filter(|s| !s.is_empty())
+        }
     }
 }
 
@@ -651,6 +658,7 @@ fn space_view(space: &Replica, name: &str, today: Option<i64>) -> Json {
         "items": items.into_iter().map(|i| i.2).collect::<Vec<_>>(),
         // Closed: no longer needed, or replaced by another item.
         "old": old.into_iter().map(|i| i.2).collect::<Vec<_>>(),
+        "subscriptions": money::subscriptions(space),
     })
 }
 
@@ -675,7 +683,13 @@ fn item_view(space: &Replica, id: ItemId, item: &Item, today: Option<i64>) -> Js
             Some(json!({
                 "name": name,
                 "label": described.map_or(name, |f| f.label),
-                "kind": if name == code::FIELD && value.is_secret() { "code" } else { kind(value) },
+                "kind": if name == code::FIELD && value.is_secret() {
+                    "code"
+                } else if matches!(value, Value::Text(_)) && money::is_money(item.item_type(), name) {
+                    "money"
+                } else {
+                    kind(value)
+                },
                 "long": described.is_some_and(|f| f.long) || value.display().contains('\n'),
                 // A secret is sent only when asked for by name ("reveal").
                 "value": if value.is_secret() { Json::Null } else { json!(value.display()) },

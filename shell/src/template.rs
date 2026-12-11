@@ -21,8 +21,9 @@ pub struct Template {
 pub struct TemplateField {
     pub name: &'static str,
     pub label: &'static str,
-    /// `text`, `secret`, `date`, `int`, `url`, or `code` for the setup key
-    /// of verification codes (kept as a secret).
+    /// `text`, `secret`, `date`, `int`, `url`, `money` for an amount (kept
+    /// as tidy text), or `code` for the setup key of verification codes
+    /// (kept as a secret).
     pub kind: &'static str,
     /// Several lines of text.
     pub long: bool,
@@ -104,7 +105,7 @@ pub const TEMPLATES: &[Template] = &[
         remind: 14,
         fields: &[
             field("title", "Title", "text"),
-            term("cost", "Cost", "text"),
+            term("cost", "Cost", "money"),
             EVERY,
             term("renewal", "Next renewal or review", "date"),
             long("cancel", "How to cancel"),

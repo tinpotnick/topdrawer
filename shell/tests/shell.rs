@@ -1002,3 +1002,36 @@ fn making_a_password() {
     assert!(shell.call("generate", &json!({ "kind": "random", "length": 4 }), NOW).is_err());
     assert!(shell.call("generate", &json!({ "kind": "words", "words": 1 }), NOW).is_err());
 }
+
+#[test]
+fn what_subscriptions_come_to() {
+    let dir = Dir::new("money");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    add(&mut shell, &space, "subscription", &[("title", "text", "Films"), ("cost", "money", " 9.99"), ("every", "text", "month")]);
+    let tidy = add(&mut shell, &space, "subscription", &[("title", "text", "Breakdown cover"), ("cost", "money", "£120.00"), ("every", "text", "year")]);
+    add(&mut shell, &space, "subscription", &[("title", "text", "Music"), ("cost", "money", "£11"), ("every", "text", "month")]);
+    add(&mut shell, &space, "subscription", &[("title", "text", "Gym"), ("cost", "money", "£30")]);
+    add(&mut shell, &space, "subscription", &[("title", "text", "Old style"), ("cost", "text", "£5 a month"), ("every", "text", "month")]);
+    let gone = add(&mut shell, &space, "subscription", &[("title", "text", "Magazine"), ("cost", "money", "£4"), ("every", "text", "month")]);
+    shell.call("close_item", &json!({ "space": space, "item": gone, "today": TODAY, "why": "stopped" }), NOW).unwrap();
+
+    let item = shell.call("item", &json!({ "space": space, "item": tidy }), NOW).unwrap();
+    assert_eq!((field(&item, "cost")["kind"].as_str(), field(&item, "cost")["value"].as_str()), (Some("money"), Some("£120")));
+    let bad = json!({ "space": space, "type": "subscription", "set": [{ "name": "cost", "kind": "money", "value": "a tenner" }] });
+    assert!(shell.call("save_item", &bad, NOW).unwrap_err().contains("not an amount"));
+
+    let list = shell.call("space", &json!({ "space": space, "today": TODAY }), NOW).unwrap();
+    let row = list["items"].as_array().unwrap().iter().find(|i| i["title"] == "Music").unwrap();
+    assert_eq!(row["summary"], "£11 a month");
+    let subs = &list["subscriptions"];
+    // Films has no currency mark, so it is counted with the pounds.
+    assert_eq!(subs["totals"], json!([{ "monthly": "£30.99", "yearly": "£371.88" }]));
+    let counted: Vec<&str> = subs["counted"].as_array().unwrap().iter().map(|c| c["title"].as_str().unwrap()).collect();
+    assert_eq!(counted, ["Breakdown cover", "Films", "Music"]);
+    assert_eq!(subs["counted"][0]["monthly"], "£10");
+    assert_eq!(subs["missed"], json!([
+        { "id": subs["missed"][0]["id"], "title": "Gym", "why": "It does not say how often it is paid" },
+        { "id": subs["missed"][1]["id"], "title": "Old style", "why": "The cost is not just an amount" },
+    ]));
+}

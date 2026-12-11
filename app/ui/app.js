@@ -525,6 +525,9 @@ async function lock() {
 }
 
 let hiddenAt = 0;
+// On a computer, a file opened while Top Drawer is already running.
+tauri?.event?.listen('inbox', () => { inboxDue = true; checkInbox(); });
+
 let idleTimer;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();
@@ -613,6 +616,14 @@ async function showHome() {
       h('span.title', null, c.title),
       h('span.sub', null, `${showDate(c.due.date)} · ${c.space_name}`)))));
 
+  const subs = list.subscriptions;
+  const paying = subs.counted.length + subs.missed.length > 0 && h('button.nudge', { onclick: () => subscriptionsSheet(space, subs) }, glyph('subscription'),
+    h('span.text', null, h('strong', null, 'Subscriptions'),
+      h('span', null, subs.totals.length > 0
+        ? subs.totals.map((t) => `${t.monthly} a month`).join(' and ') + (subs.missed.length > 0 ? `, with ${subs.missed.length} not counted` : '')
+        : 'No costs to add up yet')),
+    h('span.chev', null, icon('next', 20)));
+
   const rows = h('div.card');
   const drawRows = (filter) => {
     const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
@@ -647,10 +658,33 @@ async function showHome() {
     notices,
     sync,
     coming,
+    paying,
     h('section.section', null, body),
     list.old.length > 0 && h('button.link.center.old', { onclick: () => oldSheet(space, list.old) }, `Old (${list.old.length})`),
     h('button.fab', { 'aria-label': `Add to ${space.name}`, title: 'Add', onclick: () => pickType(space) }, icon('plus', 28)));
   app.classList.add('has-fab');
+}
+
+/// What the subscriptions in a space come to, and which were left out.
+function subscriptionsSheet(space, subs) {
+  const open = (it) => { closeSheet(); go('item', { space: space.id, item: it.id }); };
+  sheet('Subscriptions',
+    subs.totals.map((t) => h('div.total', null,
+      h('div', null, h('strong', null, t.monthly), h('span', null, 'a month')),
+      h('div', null, h('strong', null, t.yearly), h('span', null, 'a year')))),
+    subs.counted.length > 0 && h('div.card', null, subs.counted.map((it) => h('button.row', { onclick: () => open(it) },
+      h('span.text', null, h('div.title', null, it.title), h('div.sub', null, it.cost)),
+      h('span.amount', null, it.monthly),
+      h('span.chev', null, icon('next', 20))))),
+    subs.counted.length > 0 && h('p.soft.small', null, 'The figure on the right is what each comes to a month. Ones you have stopped are left out.'),
+    subs.missed.length > 0 && [
+      h('h3', null, 'Not counted'),
+      h('div.card', null, subs.missed.map((it) => h('button.row', { onclick: () => open(it) },
+        h('span.text', null, h('div.title', null, it.title), h('div.sub', null, `${it.why}.`)),
+        h('span.chev', null, icon('next', 20))))),
+      h('p.soft.small', null, 'Open one and set its cost as just an amount, and say whether it is paid every month or every year.'),
+    ],
+    h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
 }
 
 /// Things that were closed: no longer needed, or replaced.
@@ -1785,7 +1819,7 @@ async function showHistory(space, id, field, reveal = false) {
 // ---- adding and editing ----------------------------------------------------
 
 const KINDS = [['text', 'Text'], ['secret', 'Secret'], ['date', 'Date'], ['int', 'Whole number'], ['url', 'Web address']];
-const INPUT_TYPE = { text: 'text', secret: 'password', code: 'text', date: 'date', int: 'text', url: 'url' };
+const INPUT_TYPE = { text: 'text', secret: 'password', code: 'text', date: 'date', int: 'text', url: 'url', money: 'text' };
 // Kinds whose value the edit screen is never given.
 const kept = (kind) => kind === 'secret' || kind === 'code';
 
@@ -1856,8 +1890,8 @@ async function showEdit({ space, item: id, type }) {
     row.control = h(row.long ? 'textarea' : 'input', {
       type: row.long ? null : INPUT_TYPE[row.kind],
       value: keptSecret ? '' : row.current?.value ?? '',
-      placeholder: keptSecret ? 'Unchanged: type to replace it' : row.kind === 'code' ? 'Scan the code, or paste the setup key' : null,
-      inputMode: row.kind === 'int' ? 'numeric' : null,
+      placeholder: keptSecret ? 'Unchanged: type to replace it' : row.kind === 'code' ? 'Scan the code, or paste the setup key' : row.kind === 'money' ? 'Just the amount, such as 9.99' : null,
+      inputMode: row.kind === 'int' ? 'numeric' : row.kind === 'money' ? 'decimal' : null,
       autocomplete: kept(row.kind) ? 'off' : null,
       autocapitalize: kept(row.kind) || row.kind === 'url' ? 'off' : null,
       'aria-label': row.label,

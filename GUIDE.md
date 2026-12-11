@@ -109,6 +109,14 @@ and then.
 List your subscriptions so that you can see them and cancel the ones you do
 not use. Write how to cancel in "How to cancel" while you remember.
 
+In **Cost**, type just the amount, such as 9.99 or £9.99, and under **Paid**
+say whether that is every month or every year. Top Drawer then adds them up:
+the **Subscriptions** line on the front page of the space shows what they
+come to a month. Press it for the yearly figure and what each one costs a
+month. A subscription with no cost, or without "Paid" set, is listed there
+as not counted, so the total never looks more complete than it is. Ones you
+have cancelled are left out.
+
 Before the date you give, Top Drawer asks **Still want this?**
 
 - **Keep**: it asks again in a year, or on the date you choose.
@@ -206,7 +214,8 @@ folder. The other person presses **Open a file someone sent**.
 
 On a phone there is a shorter way: tap the file in the message, choose
 **Open with**, then **Top Drawer**. On a computer, opening the file from
-your files does the same if Top Drawer is not already running.
+your files does the same. If Top Drawer is already running it comes to the
+front and takes the file; a second copy never starts.
 
 It does not matter which way round or how often you do this, and nothing is
 lost if you both change things before swapping files. If you both changed
@@ -371,5 +380,4 @@ hands, change the passwords it could see.
 - Attachments such as a scan of a document.
 - Passkeys.
 - Moving straight from another app on the same phone without a file.
-- A total of what your subscriptions cost.
 - iPhone.

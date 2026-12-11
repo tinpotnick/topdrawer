@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.22 (2026-12-11). Everything here is open to change.
+Status: draft 0.23 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -878,8 +878,13 @@ is left is the app, and these gaps:
   with the camera, and testing on a real phone.
 - The count of changes waiting to be sent is in protocol changes, not
   items: a new note with a title and a body is three.
-- A computer that is already running does not take a second file opened
-  from the file manager; it starts a second copy of the app instead.
+- On a computer only one copy runs, so that two never write to the same
+  store. Starting it again, by opening a file or otherwise, brings the
+  running copy to the front and gives it the file (which then goes the same
+  way as any opened file, after unlocking if need be). Checked: the second
+  copy hands over and exits. Not yet watched: the file arriving on screen.
+  Development builds given `TOPDRAWER_DIR` are exempt, so two can run side
+  by side as two devices.
 - The Android unlock was tested on an emulator running Android 16 with a
   PIN. Not yet tested: a real phone, a real fingerprint, and the path for
   Android 10 and earlier.
@@ -1197,8 +1202,20 @@ so that they can be remembered and cancelled.
 - A free trial is a subscription whose date is when charging starts; the
   reminder comes before it.
 - Cost is recorded as an amount and a period, not free text, so that a space
-  can show what its subscriptions come to each month. This needs the `money`
-  kind (§4.1), which the app does not yet offer.
+  can show what its subscriptions come to each month.
+
+  As built: the form's field kind `money` takes just an amount, with or
+  without a currency mark before or after it (`£9.99`, `9.99`, `1,200`,
+  `9,99 €`), and refuses anything else. It is kept as ordinary text in a
+  tidy form (`£9.99`, `£1,200`, `99 kr`), not as a new kind of value, so the
+  protocol is unchanged and older data still reads. The space view carries
+  the total a month and a year for each currency mark in use; an amount
+  with no mark joins the one mark in use when there is only one. Yearly
+  costs are spread over twelve months, to the nearest hundredth. Left out:
+  stopped subscriptions. Named as not counted, with the reason: ones with
+  no cost, a cost that is not just an amount (written before this), or no
+  "Paid" set. The list shows "£9.99 a month". A policy's premium is still
+  free text.
 
 Steer for the design as a whole: every dated item ends in one of three
 answers, **keep**, **change** or **stop**, and the wording for each type is
@@ -1249,7 +1266,6 @@ loses nothing:
 
 Known gaps:
 
-- Cost is still free text, so a space cannot yet total its subscriptions.
 - "I have already added the new one" closes the old item but does not record
   which item replaced it.
 - The question on adding ("Is this replacing one of these?") lists what is

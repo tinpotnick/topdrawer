@@ -165,14 +165,35 @@ mod device {
     /// A file the app was started with, by opening it from a file manager.
     pub struct Launched(pub Mutex<Option<Vec<u8>>>);
 
-    pub fn launched() -> Launched {
+    fn read_small(path: std::path::PathBuf) -> Option<Vec<u8>> {
         const LARGEST: u64 = 64 * 1024 * 1024;
-        let file = std::env::args_os()
-            .nth(1)
-            .map(std::path::PathBuf::from)
+        Some(path)
             .filter(|path| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= LARGEST))
-            .and_then(|path| std::fs::read(path).ok());
-        Launched(Mutex::new(file))
+            .and_then(|path| std::fs::read(path).ok())
+    }
+
+    pub fn launched() -> Launched {
+        Launched(Mutex::new(std::env::args_os().nth(1).map(Into::into).and_then(read_small)))
+    }
+
+    /// Top Drawer was started again while it was already running, perhaps
+    /// by opening a file. There is only ever one copy running, so that two
+    /// never write to the same store: this one comes to the front and takes
+    /// the file.
+    pub fn started_again(app: &tauri::AppHandle, args: Vec<String>, from: String) {
+        use tauri::Emitter;
+        let file = args.get(1).map(|name| std::path::Path::new(&from).join(name)).and_then(read_small);
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+        if file.is_some() {
+            if let Ok(mut waiting) = app.state::<Launched>().0.lock() {
+                *waiting = file;
+            }
+            let _ = app.emit("inbox", ());
+        }
     }
 
     /// Given once, then forgotten.
@@ -272,7 +293,17 @@ mod device {
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(not(target_os = "android"))]
-    let builder = builder.plugin(tauri_plugin_notification::init()).plugin(tauri_plugin_dialog::init());
+    let builder = {
+        // Development builds pointed at scratch directories may run side by
+        // side, as two devices on one computer.
+        let alone = !cfg!(debug_assertions) || std::env::var_os("TOPDRAWER_DIR").is_none();
+        let builder = if alone {
+            builder.plugin(tauri_plugin_single_instance::init(|app, args, from| device::started_again(app, args, from)))
+        } else {
+            builder
+        };
+        builder.plugin(tauri_plugin_notification::init()).plugin(tauri_plugin_dialog::init())
+    };
     builder
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("keystore")
