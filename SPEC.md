@@ -895,7 +895,7 @@ Still to verify on real devices:
 
 ## 10. Build plan
 
-Progress: slices 1 to 4 are built — `core/` and `cli/`, see README.md — and
+Progress: slices 1 to 4 are built — `core/` and `cli/`, see DEVELOPING.md — and
 the first step of the app (`shell/`, `app/`). Slices 1 to 4 are the whole
 protocol: signed ops, encrypted and signed bundles with the
 ratchet, pairing, removal, key rotation, folding and snapshots, backup and

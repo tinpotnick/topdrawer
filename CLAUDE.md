@@ -8,7 +8,10 @@
   shown outside the encrypted store goes in its section "What is protected,
   and what is not". Describe only what is built; list what is not under
   "Not built yet".
-- `README.md` is for developers: how to build, run and test.
+- `README.md` is the front page: what Top Drawer is and why, for someone
+  deciding whether to care. Keep it in step with what is built, and keep
+  its warning until the design has been reviewed. `DEVELOPING.md` is for
+  developers: how to build, run and test.
 - Plain words throughout the app and the guide: space, person, device, file,
   code. No jargon, no exclamation marks.
 - The Android app must never gain the internet permission.

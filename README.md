@@ -1,197 +1,93 @@
 # Top Drawer
 
-A shared record of household details — policies, logins, documents — kept in
-sync between a few phones with no server, by passing files over whatever you
-already use. Design: [SPEC.md](SPEC.md).
+**The household's top drawer, on your phones and computers.** Passwords,
+yes, and also the insurance that renews in March, what the subscriptions
+come to, where the stopcock is, and the code for the alarm: the things one
+person in a house knows and everyone else has to ask for.
 
-- `core/` — the protocol library (`topdrawer-core`).
-- `cli/` — `td`, the command-line reference implementation.
-- `shell/` — what the app does short of drawing it (`topdrawer-shell`): the
-  locked store, several spaces, items as the interface sees them, pairing
-  and the files that pass between devices.
-- `app/` — the app: a Tauri wrapper (`app/src-tauri`) round a plain HTML,
-  CSS and JavaScript interface (`app/ui`). Android and desktop.
-- `spike/` — throwaway Android app that tested *Open with* and sharing.
+It is shared between the people you choose, and it needs no account, no
+subscription and no server. Not ours, not anybody's.
 
-## State
+![Top Drawer on a computer: the spaces, what is in Home, and a car insurance policy due in 12 days](docs/desktop.png)
 
-Slices 1 to 4 of the build plan, which is the whole protocol: ops, merge
-rules, levels and acknowledgements; signed ops; signed, encrypted bundles
-with a forward-moving key chain; pairing with a sealed welcome file; people
-with several devices; removing a device; rotating keys; folding away
-acknowledged changes; backup files opened by a five-word recovery phrase;
-backups held by the other members; an encrypted local store.
+> **Not ready for real secrets yet.** Top Drawer is being built in the
+> open. Its encryption design has not had an independent review, there are
+> no releases to install, and it has not yet been tried on a real phone.
+> Please do not trust it with anything that matters until that changes.
 
-**Not ready for real secrets.** The cryptographic design has had no
-independent review (see SPEC.md §7.7 and §10).
+## What makes it different
 
-The app keeps spaces and items behind the device's own lock, lets another
-person or device into a space, makes and opens sync files (by hand or under
-*Open with*), reminds about renewals, backs up and restores, gives one-time
-codes, reads QR codes, and brings items in from and out to other password
-apps. It cannot
-yet read a code with the camera (codes are pasted), and has not been tried
-on a real phone.
+**There is nothing in the middle.** Most password managers keep your
+vault on their servers and send it to your devices. Top Drawer keeps
+everything on the devices themselves. When something changes, the app
+makes a small encrypted file and you send it the way you already send
+things: a message, an email, a shared folder, a memory stick. The other
+device opens the file and is up to date.
 
-## Try it
+- **It does not matter how the file travels.** Only the devices in the
+  space can open it, so the chat app or the drive it passes through learns
+  nothing.
+- **Only what is new is sent.** One new login is under a kilobyte. Devices
+  pass each other's changes on, so one file brings a whole household up to
+  date, whoever opens it and in whatever order.
+- **Two people changing things at once is fine.** Changes are merged, and
+  an item keeps the history of each field.
+- **No company to depend on.** Nothing to sign up for, nothing that can be
+  switched off, priced up or broken into on our side, because there is no
+  our side. The Android app does not even ask for permission to use the
+  internet.
 
-Each directory acts as one phone.
+It is a little more effort than a service that syncs by itself. That is
+the trade: a file to pass along now and then, in return for nobody else
+holding your household's details.
 
-    cargo build
-    alias td=$PWD/target/debug/td
+## What goes in the drawer
 
-    td -C bob init --person Bob --device phone
-    td -C bob add policy "Car insurance" renewal=2027-03-01 provider=Aviva
-    td -C bob add login "Aviva" username=bob password:secret=hunter2
+<img src="docs/phone.png" alt="Top Drawer on a phone: the Home space with a renewal coming up, the subscriptions total, and the list of everything" width="300" align="right">
 
-    # Pairing. The invite and the card stand in for the two QR scans.
-    td -C bet init --person Bobbette --device phone --join   # prints her invite
-    td -C bob admit <her invite> -o welcome.topdrawer        # prints Bob's card
-    td -C bet join <Bob's card> welcome.topdrawer            # she has everything
+- **Logins**, with a password maker (random, or four or five words) and
+  verification codes for two-step sign-in.
+- **Policies and renewals**: insurance, the car's test, a passport. The
+  app counts down the days and reminds you, and keeps the sign-in for the
+  provider alongside.
+- **Subscriptions**, with what each costs and what they come to a month.
+- **Notes**: the wifi, the boiler, who to ring.
 
-    td -C bet send -o to-bob.topdrawer                  # "share"
-    td -C bob receive to-bob.topdrawer                  # "open with"
-    td -C bob send -o ack.topdrawer                     # his levels go back
-    td -C bet receive ack.topdrawer
+**Spaces** decide who sees what. *Mine* stays on your own devices. *Home*
+is shared with the household. Make as many as you like, such as one for
+looking after a parent's affairs with a brother or sister.
 
-    td -C bob status
-    td -C bet members
-    td -C bet show "Aviva" --reveal --history
+Also built:
 
-A bundle can only be opened once, in order: opening an older one afterwards
-is refused, by design. A welcome opens only on the device it was made for.
+- **Letting someone in** by showing a code for their device to read. Each
+  person can have several devices, and a lost one can be removed.
+- **Backup** to a file opened by five recovery words, with an emergency
+  sheet to print.
+- **Import** from other password apps (their CSV lists, 1Password's
+  files, the Credential Exchange format) and **export** to take your
+  things elsewhere.
+- **Android and desktop** (Linux, with Mac and Windows builds on the way).
+  A phone unlocks with its fingerprint, face or screen lock; a computer
+  with a passphrase.
 
-A second device of your own: `td admit <invite> --mine`. Losing one:
-`td remove <device>` on any other, then `td send` so the rest hear of it.
+Not built yet: attachments, passkeys, and iPhone.
 
-Backup, and getting it back:
+<br clear="right">
 
-    td -C bob backup -o home.tdbackup --to "USB stick"   # first time: prints the
-                                                         # recovery phrase, once
-    td -C bob status                                     # "Backup: … 3 changes behind"
-    td -C new restore home.tdbackup --phrase "<five words>" --person Bob --device phone
+## Read more
 
-A backup of one space can be held by the members of another:
+- **[The user guide](GUIDE.md)**: how to use it, in plain words, including
+  an honest section on what is protected and what is not.
+- **[The design](SPEC.md)**: how syncing, pairing, encryption and backup
+  work, and why each decision was made.
+- **[Developing](DEVELOPING.md)**: how the code is laid out, and how to
+  build, run and test it.
 
-    td -C bob keep private.tdbackup --label "Bob's private things"
-    td -C bob send -o to-bet.topdrawer        # it travels with ordinary sync
-    td -C bet kept                            # she holds it, and cannot read it
-    td -C bet kept --export 1 -o returned.tdbackup
+## Trying it
 
-Set `TD_PASSPHRASE` and a device's files are encrypted under it.
-
-Other commands: `set`, `unset`, `rm`, `rename`, `card`, `invite`,
-`send --to <person or device>`, `send --text` (prints the bundle as pasteable
-text). `td --help` lists them.
-
-## The app
-
-Step 1: set-up, lock and unlock, several spaces, adding and editing items
-of four starter types, secrets hidden until asked for, a field's history,
-what is coming up for renewal, moving an item between spaces.
-
-Step 2: joining a space and letting a device in (codes shown as QR codes),
-the welcome file, people and devices, removing a device, sending changes
-and opening a file from another device.
-
-Desktop (unlocks with a passphrase):
-
-    cd app && npm install
-    npm run tauri dev
-
-Android (unlocks with fingerprint, face or the screen lock):
-
-    cd app
-    export ANDROID_HOME=$HOME/Android/Sdk
-    export NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125
-    export JAVA_HOME=$(ls -d ~/.jdks/jdk-21*) PATH=$JAVA_HOME/bin:$PATH
-    npm run tauri android build -- --debug --apk --target aarch64
-    $ANDROID_HOME/platform-tools/adb install -r \
-        src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
-
-The Android app asks for no network permission. A debug build can be
-screenshotted; a release build cannot.
-
-To try pairing with two copies on one desktop, build once and run it
-twice with separate data (development builds only):
-
-    cd app && npm run tauri build -- --debug --no-bundle
-    TOPDRAWER_DIR=/tmp/td-bob TOPDRAWER_OUT=/tmp/td-files src-tauri/target/debug/topdrawer-app &
-    TOPDRAWER_DIR=/tmp/td-bobbette TOPDRAWER_OUT=/tmp/td-files src-tauri/target/debug/topdrawer-app &
-
-Use "Copy the code instead" under each QR code and paste it in the other
-window; files to pass across are saved in `/tmp/td-files`.
-
-To work on the interface in a browser, against the real logic but with no
-app build (development only: it serves decrypted data on the loopback
-address):
-
-    cargo run -p topdrawer-shell --example bridge -- /tmp/td-dev app/ui
-    # then open http://127.0.0.1:7878/
-
-## Tests
-
-    cargo test
-
-- `core/tests/sync.rs` — the sync rules, one behaviour at a time.
-- `core/tests/members.rs` — pairing, people and devices, removal, key
-  rotation, and what happens when devices remove each other.
-- `core/tests/wire.rs` — the encrypted file: tampering, outsiders, the ratchet,
-  key hand-over.
-- `core/tests/backup.rs` — folding, snapshots, backup and restore, backups
-  held for others.
-- `core/tests/chaos.rs` — hundreds of random sessions over a network that
-  loses, duplicates, delays and reorders encrypted bundles, with devices
-  joining, restarting, changing keys, folding and being removed along the
-  way; every remaining member must end with the same data.
-- `shell/tests/shell.rs` — the app's logic driven as the interface drives
-  it: set-up and locking, what reaches disk, items, secrets, spaces,
-  pairing two devices, passing changes, removing a device.
-
-### The screens
-
-    cd app
-    npm install                      # once
-    npx playwright install chromium  # once: the browser the tests drive
-    npm run test:screens
-
-`app/tests/screens/` drives the interface (`app/ui`) in a headless browser.
-Each test starts its own devices: each is the development bridge
-(`shell/examples/bridge.rs`) with a store in a scratch folder, so the
-screens talk to the real shell and core. The bridge is rebuilt before every
-run. Any error the interface throws or logs fails the test.
-
-- `layout.spec.js` — the columns of a wide window, panels in place of
-  pop-ups, the phone's single column, the keyboard.
-- `items.spec.js` — making a password, verification codes, subscription
-  costs and their total.
-- `coming.spec.js` — what is coming up, across spaces.
-- `backup.spec.js` — recovery words, a backup file, bringing it back on a
-  second device.
-- `exchange.spec.js` — import and export.
-- `files.spec.js` — two paired devices passing files: which files are
-  offered, when Send is asked for, when a reply is asked for.
-
-What these do not reach is the layer under `app/src-tauri` (and the Android
-plugins): saving files, the clipboard, the Downloads folder, notifications,
-the device's own lock. `helpers.js` stands in for it with `fakeDesktop`.
-Those parts are checked by hand in the desktop app and on an emulator.
-
-When a fault is found in use, add the test that would have caught it:
-to `shell/tests/shell.rs` if it is in the logic, here if it is in the
-screens.
-
-### On the build server
-
-`.github/workflows/ci.yml` runs on every push to `main` and every pull
-request: both test suites, then the app built for Linux (deb, rpm,
-AppImage), Mac (dmg), Windows (msi, exe) and Android (a debug APK). The
-builds are unsigned and kept with the run for two weeks; nothing is
-published. The Android job fails if the APK asks for the internet
-permission.
-
-Not yet done there: signing for any platform, release builds for Android,
-and iOS. The Mac and Windows builds have never been run on a real machine.
+There is nothing to download yet. To build it from source, see
+[DEVELOPING.md](DEVELOPING.md). Every push is tested and built for Linux,
+Mac, Windows and Android by the workflow in `.github/workflows`.
 
 ## Licence
 
@@ -202,16 +98,3 @@ by the Electronic Frontier Foundation, CC BY 3.0.
 
 The typefaces shipped in `app/ui/fonts` are Figtree and JetBrains Mono, both
 under the SIL Open Font License 1.1 (licence texts alongside them).
-
-## User guide
-
-`GUIDE.md` is the guide for people using the app. It is kept in step with the
-app: any change a user would see, or to what is and is not encrypted, goes in
-it as part of the same work.
-
-## Design mock-ups
-
-Open `design/looks.html` in a browser. It shows three candidate looks side by
-side with made-up data (SPEC.md §13.5). Nothing in it is app code. It is one
-self-contained file built from the others by `python3 design/build.py`, so it
-also opens in a sandboxed (Flatpak) browser.
