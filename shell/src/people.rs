@@ -166,6 +166,9 @@ fn send(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut imp
     // From here on, only what is made after this file counts as "to send".
     if let Some(entry) = open.profile.spaces.iter_mut().find(|e| e.id == id) {
         entry.sent = made;
+        // The file also tells the others what this device has received.
+        entry.owed_files = 0;
+        entry.owed_changes = 0;
         store.save_profile(&open.key, &open.profile, entropy)?;
     }
     Ok(json!({ "data": b64_encode(&bundle) }))
@@ -198,7 +201,7 @@ fn open_file(args: &Json, open: &mut Open, store: &Store, entropy: &mut impl Ent
             let from = json!({ "person": card.person, "device": card.device });
             store.save_space(&open.key, &replica, entropy)?;
             open.spaces.insert(id, replica);
-            open.profile.spaces.push(SpaceEntry { id, name: name.clone(), sent: 0 });
+            open.profile.spaces.push(SpaceEntry { id, name: name.clone(), sent: 0, owed_files: 0, owed_changes: 0 });
             // The pairing key has done its job and goes with this.
             open.profile.joining = None;
             store.save_profile(&open.key, &open.profile, entropy)?;
@@ -214,6 +217,13 @@ fn open_file(args: &Json, open: &mut Open, store: &Store, entropy: &mut impl Ent
                     Ok(receipt) => receipt,
                 };
                 store.save_space(&open.key, replica, entropy)?;
+                if receipt.applied_total() > 0 {
+                    if let Some(entry) = open.profile.spaces.iter_mut().find(|s| s.id == *id) {
+                        entry.owed_files += 1;
+                        entry.owed_changes += receipt.applied_total() as u64;
+                        store.save_profile(&open.key, &open.profile, entropy)?;
+                    }
+                }
                 let name = open.profile.spaces.iter().find(|s| s.id == *id).map_or("", |s| s.name.as_str());
                 return Ok(json!({
                     "kind": "changes",
@@ -235,6 +245,21 @@ fn open_file(args: &Json, open: &mut Open, store: &Store, entropy: &mut impl Ent
 }
 
 // ---- what the interface is shown -------------------------------------------
+
+/// After this many files with something new, or this many changes, taken
+/// in without a file going back, the person is asked to send one.
+const OWE_AFTER_FILES: u32 = 3;
+const OWE_AFTER_CHANGES: u64 = 50;
+
+/// Whether it is time to send a file just so the others know what has
+/// arrived here, and what has been taken in since the last one.
+pub(crate) fn owes(space: &Replica, entry: &crate::store::SpaceEntry) -> Json {
+    let due = entry.owed_files >= OWE_AFTER_FILES || entry.owed_changes >= OWE_AFTER_CHANGES;
+    if !due || !space.is_member() || space.peers().is_empty() {
+        return Json::Null;
+    }
+    json!({ "files": entry.owed_files, "changes": entry.owed_changes })
+}
 
 /// How many changes this device has made in the space.
 fn own_changes(space: &Replica) -> u64 {

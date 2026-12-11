@@ -832,6 +832,13 @@ async function showHome(state = {}) {
   // here how many there are.
   const mine = overview.coming_up.filter((c) => c.space === space.id);
   const elsewhere = isWide() ? [] : overview.spaces.filter((s) => s.id !== space.id && dueIn(s.id));
+  // A file is owed just to say what has arrived here.
+  const owed = shared && space.member && space.owes && space.to_send === 0 && h('div.nudge', null, glyph('send'),
+    h('div.text', null,
+      h('strong', null, 'Send a file back'),
+      h('span', null, `This device has taken in ${count(space.owes.files, 'file')} without sending one. The others cannot tell it is up to date until it does.`)),
+    h('button.go.plain', { onclick: () => sendChanges(space) }, 'Send'));
+
   const coming = mine.length + elsewhere.length > 0 && h('section.section', null,
     h('h2', null, 'Coming up'),
     mine.length > 0 && h('div.cards', null, mine.map((c) => h('button.due-card', {
@@ -898,7 +905,7 @@ async function showHome(state = {}) {
         h('button.icon-btn', { 'aria-label': `More for ${space.name}`, onclick: () => spaceMenu(space) }, icon('more')),
         h('button.btn.primary.add', { title: 'Add (Ctrl+N)', onclick: () => pickType(space) }, icon('plus', 20), 'Add')),
       h('label.find', null, icon('search', 20), search),
-      notices, sync, coming, paying,
+      notices, sync, owed, coming, paying,
       h('section.section', null, body),
       old);
     return;
@@ -909,6 +916,7 @@ async function showHome(state = {}) {
     h('label.find', null, icon('search', 20), search),
     notices,
     sync,
+    owed,
     coming,
     paying,
     h('section.section', null, body),
@@ -1123,7 +1131,11 @@ async function takeIn(data, fromDownloads = null) {
     ...got.removed.map((r) => (r.you ? 'This device has been removed from the space.' : `${r.person} (${r.device}) has been removed from the space.`)),
     got.waiting > 0 && `${count(got.waiting, 'change')} cannot be used until an earlier file arrives.`,
   ];
-  sheet(got.name, lines.filter(Boolean).map((l) => h('p', null, l)), binButton(fromDownloads), h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
+  const space = overview.spaces.find((s) => s.id === got.space);
+  const reply = space && space.member && space.devices > 1 && got.changes > 0;
+  sheet(got.name, lines.filter(Boolean).map((l) => h('p', null, l)), binButton(fromDownloads),
+    h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'),
+    reply && h('button.btn.wide.quiet', { onclick: () => { closeSheet(); sendChanges(space); } }, 'Send a file back, so they know it arrived'));
 }
 
 // ---- backup, and getting it back (SPEC.md §8) -------------------------------

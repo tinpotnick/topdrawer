@@ -153,7 +153,7 @@ impl<E: Entropy> Shell<E> {
             version: 1,
             person,
             device,
-            spaces: vec![SpaceEntry { id: replica.space(), name: text(args, "space")?, sent: 0 }],
+            spaces: vec![SpaceEntry { id: replica.space(), name: text(args, "space")?, sent: 0, owed_files: 0, owed_changes: 0 }],
             joining: None,
             backup_key: None,
         };
@@ -305,7 +305,7 @@ impl<E: Entropy> Shell<E> {
                 let id = replica.space();
                 store.save_space(&open.key, &replica, entropy)?;
                 open.spaces.insert(id, replica);
-                open.profile.spaces.push(SpaceEntry { id, name, sent: 0 });
+                open.profile.spaces.push(SpaceEntry { id, name, sent: 0, owed_files: 0, owed_changes: 0 });
                 store.save_profile(&open.key, &open.profile, entropy)?;
                 Ok(json!(id.to_string()))
             }
@@ -384,6 +384,8 @@ impl Open {
                 "to_send": people::to_send(replica, entry.sent),
                 // The most any one device is not yet known to have.
                 "unconfirmed": people::unconfirmed(replica),
+                // Set when a file is owed just to say what has arrived.
+                "owes": people::owes(replica, entry),
                 "waiting": people::waiting(replica),
             }));
             for (id, item) in replica.state().items() {

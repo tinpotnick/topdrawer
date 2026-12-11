@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.31 (2026-12-11). Everything here is open to change.
+Status: draft 0.32 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1140,7 +1140,19 @@ drive. Those all take a pasted file. So, decided 2026-12-11:
   still known (`unconfirmed`, and the devices `waiting`) and is said in
   the ⋯ menu under *Send a file*, for when a file went astray. Passing on
   another device's changes is never prompted; the bundle carries them
-  whenever a file is next made. *Open a file* is not repeated there: it is under ☰ or in the
+  whenever a file is next made.
+- **Replying so the sender knows** (2026-12-11). A receiver cannot
+  acknowledge by itself: making a file is easy, getting it anywhere needs
+  the person. Left alone, a device that only receives never acknowledges,
+  the sender's files repeat everything (measured: about 400 bytes a
+  login, 207 KB for 500 unconfirmed logins, 296 bytes with nothing new),
+  old keys are held back (§7.3), and a quiet device looks the same as a
+  lost one. So the profile counts, for each space, the files with
+  something new and the changes taken in since this device last made a
+  file. At three files or fifty changes the space shows *Send a file
+  back*; making any file clears the count. A file that brings nothing new
+  is not counted. The panel shown after opening a file also offers to
+  send one back at once, without pressing. *Open a file* is not repeated there: it is under ☰ or in the
   first column. A file with nothing new, which still acknowledges what
   this device has received, is sent from the space's ⋯ menu.
 - Wording (2026-12-11): *Import* and *Export*, not "Bring in from another

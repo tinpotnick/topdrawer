@@ -397,10 +397,29 @@ fn pairing_and_passing_changes() {
     assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["waiting"], json!([]));
     assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["unconfirmed"], 0);
 
+    // She takes in file after file and sends nothing back. After the third
+    // she is asked to, so that Bob's files stop repeating what she has.
+    let hers = |s: &mut Shell<OsEntropy>| {
+        let o = s.call("overview", &json!({}), NOW).unwrap();
+        o["spaces"].as_array().unwrap().iter().find(|x| x["id"] == space.as_str()).unwrap()["owes"].clone()
+    };
+    for (n, title) in ["One", "Two", "Three"].iter().enumerate() {
+        assert_eq!(hers(&mut bobbette), Json::Null, "before file {n}");
+        add(&mut bob, &space, "note", &[("title", "text", title)]);
+        carry(&mut bob, &mut bobbette, &space);
+    }
+    assert_eq!(hers(&mut bobbette)["files"], 3);
+    // The same file again brings nothing new and is not counted.
+    carry(&mut bob, &mut bobbette, &space);
+    assert_eq!(hers(&mut bobbette)["files"], 3);
+    carry(&mut bobbette, &mut bob, &space);
+    assert_eq!(hers(&mut bobbette), Json::Null);
+    assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["unconfirmed"], 0);
+
     // All of it is still there after a restart.
     let mut bobbette = b.shell();
     bobbette.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap();
-    assert_eq!(bobbette.call("space", &json!({ "space": space }), NOW).unwrap()["items"].as_array().unwrap().len(), 2);
+    assert_eq!(bobbette.call("space", &json!({ "space": space }), NOW).unwrap()["items"].as_array().unwrap().len(), 5);
 
     // A file for a space this device is not in, and a file that is not ours.
     let (c, mut carol) = { let d = Dir::new("pair-c"); let s = d.shell(); (d, s) };

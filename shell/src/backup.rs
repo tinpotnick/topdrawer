@@ -272,7 +272,7 @@ fn restore(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut 
         let id = replica.space();
         store.save_space(&open.key, &replica, entropy)?;
         open.spaces.insert(id, replica);
-        open.profile.spaces.push(SpaceEntry { id, name, sent: 0 });
+        open.profile.spaces.push(SpaceEntry { id, name, sent: 0, owed_files: 0, owed_changes: 0 });
         made.push(id.to_string());
     }
     if made.is_empty() {

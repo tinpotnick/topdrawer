@@ -78,6 +78,14 @@ pub struct SpaceEntry {
     /// only when a file comes back.
     #[serde(default)]
     pub sent: u64,
+    /// Files with something new, and the changes in them, taken in since
+    /// this device last made a file. The others learn that they arrived
+    /// only from a file sent back, so after a few the person is asked to
+    /// send one.
+    #[serde(default)]
+    pub owed_files: u32,
+    #[serde(default)]
+    pub owed_changes: u64,
 }
 
 pub struct Store {

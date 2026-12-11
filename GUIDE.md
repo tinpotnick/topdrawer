@@ -249,6 +249,12 @@ astray, send another from **⋯**, **Send a file**. It carries everything the
 other device has not confirmed. The same menu is how to send a file when
 you have changed nothing, which tells the others this device is up to date.
 
+A device that only ever receives should still send a file back now and
+then, or the other person's files keep carrying things it already has.
+Top Drawer asks for this itself: after three files have been opened with
+nothing sent back, a strip says **Send a file back**. You can also do it
+straight away from the panel that appears when a file is opened.
+
 On a phone there is a shorter way: tap the file in the message, choose
 **Open with**, then **Top Drawer**.
 
