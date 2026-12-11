@@ -397,6 +397,13 @@ fn pairing_and_passing_changes() {
     assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["waiting"], json!([]));
     assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["unconfirmed"], 0);
 
+    // Before offering a file found in Downloads, the app asks what it is.
+    let file = bob.call("send", &json!({ "space": space }), NOW).unwrap();
+    let peek = |s: &mut Shell<OsEntropy>, data: &Json| s.call("peek_file", &json!({ "data": data }), NOW).unwrap();
+    assert_eq!(peek(&mut bob, &file["data"]), json!({ "kind": "changes", "mine": true, "wanted": false }));
+    assert_eq!(peek(&mut bobbette, &file["data"]), json!({ "kind": "changes", "mine": false, "wanted": true }));
+    assert_eq!(peek(&mut bob, &json!("bm90IG91cnM="))["wanted"], false);
+
     // She takes in file after file and sends nothing back. After the third
     // she is asked to, so that Bob's files stop repeating what she has.
     let hers = |s: &mut Shell<OsEntropy>| {

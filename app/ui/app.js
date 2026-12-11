@@ -248,7 +248,6 @@ async function sendFile(name, data, plain = false) {
     return `Downloaded as ${name}.`;
   }
   const done = await platform('save_file', { name, data, plain });
-  if (done.name) seenFile(done.name);
   return done.name ? `Saved as ${done.name} in ${done.place}.` : null;
 }
 
@@ -272,23 +271,36 @@ function fileActions() {
 const ARRIVED_WITHIN_MS = 3 * 24 * 60 * 60 * 1000;
 let arrivedShown = '';
 
+// Names dealt with: opened, set aside, or found not to be for this device.
+// Kept for this person and device, since two copies on one computer (as in
+// development) share the page's storage.
+const seenKey = () => `seen-files:${overview?.person}:${overview?.device}`;
 function seenFiles() {
-  try { return JSON.parse(localStorage.getItem('seen-files') || '{}'); } catch { return {}; }
+  try { return JSON.parse(localStorage.getItem(seenKey()) || '{}'); } catch { return {}; }
 }
 function seenFile(name) {
-  localStorage.setItem('seen-files', JSON.stringify({ ...seenFiles(), [name]: Date.now() }));
+  localStorage.setItem(seenKey(), JSON.stringify({ ...seenFiles(), [name]: Date.now() }));
 }
 
-/// The newest file not yet opened, set aside, or made by this device.
+/// The newest file this device is waiting for: changes from another device
+/// in a space that is here, or the welcome for a join under way. Never a
+/// file this device made itself, and never a backup: bringing one back is
+/// something to set out to do, from Backup.
 async function arrival() {
-  if (!desktopFiles) return null;
+  if (!desktopFiles || !overview) return null;
   try {
     const { files } = await platform('arrived');
     const seen = seenFiles();
     // Forget names that are no longer there.
     const still = Object.fromEntries(Object.entries(seen).filter(([name]) => files.some((f) => f.name === name)));
-    if (Object.keys(still).length !== Object.keys(seen).length) localStorage.setItem('seen-files', JSON.stringify(still));
-    return files.find((f) => !still[f.name] && Date.now() - f.at < ARRIVED_WITHIN_MS) || null;
+    if (Object.keys(still).length !== Object.keys(seen).length) localStorage.setItem(seenKey(), JSON.stringify(still));
+    for (const f of files) {
+      if (still[f.name] || Date.now() - f.at >= ARRIVED_WITHIN_MS) continue;
+      const got = await platform('take_arrived', { name: f.name });
+      if ((await call('peek_file', { data: got.data })).wanted) return f;
+      seenFile(f.name);
+    }
+    return null;
   } catch {
     return null;
   }
@@ -1058,10 +1070,25 @@ function forgetSpace(space) {
 
 // ---- files between devices -------------------------------------------------
 
+/// Draw the space's list again after something about it has changed,
+/// without disturbing what is open beside it (a half-filled form, say).
+async function refreshList() {
+  overview = await call('overview', { today: today() });
+  const state = history.state?.screen ? history.state : { screen: 'home' };
+  if (isWide()) {
+    drawSide(state);
+    await showHome(state);
+  } else if (state.screen === 'home') {
+    await render();
+  }
+}
+
 async function sendChanges(space) {
   try {
     const file = await call('send', { space: space.id });
     const said = await sendFile(`sync-${stamp()}.topdrawer`, file.data);
+    // The strip that asked for this has done its job.
+    await refreshList();
     if (said) {
       sheet('Now send the file',
         h('p', null, said),

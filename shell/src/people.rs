@@ -34,6 +34,7 @@ pub(crate) fn call(
         "remove_device" => remove_device(args, now, open, store, entropy),
         "send" => send(args, now, open, store, entropy),
         "open_file" => open_file(args, open, store, entropy),
+        "peek_file" => Ok(peek_file(args, open)),
         _ => return None,
     })
 }
@@ -172,6 +173,29 @@ fn send(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut imp
         store.save_profile(&open.key, &open.profile, entropy)?;
     }
     Ok(json!({ "data": b64_encode(&bundle) }))
+}
+
+/// Say what a file is without taking it in, and whether it is one this
+/// device is waiting for: changes from another device in a space that is
+/// here, or the welcome for a join that is under way. A file this device
+/// made itself, a backup, and anything else are not.
+fn peek_file(args: &Json, open: &Open) -> Json {
+    let not = |kind: &str| json!({ "kind": kind, "wanted": false });
+    let Some(raw) = args.get("data").and_then(Json::as_str).and_then(b64_decode) else { return not("other") };
+    if crate::backup::is_backup(&raw) {
+        return not("backup");
+    }
+    let Some(bytes) = wire::from_any(&raw) else { return not("other") };
+    match wire::kind(&bytes) {
+        Some(Kind::Welcome) => json!({ "kind": "welcome", "wanted": open.profile.joining.is_some() }),
+        Some(Kind::Bundle) => {
+            let Some(sender) = wire::inspect(&bytes).map(|v| v.sender) else { return not("other") };
+            let mine = open.spaces.values().any(|r| r.id() == sender);
+            let known = open.spaces.values().any(|r| r.peers().contains(&sender));
+            json!({ "kind": "changes", "mine": mine, "wanted": known && !mine })
+        }
+        None => not("other"),
+    }
 }
 
 /// Take in a file from another device: a welcome, or changes.

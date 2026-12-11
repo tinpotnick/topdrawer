@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.32 (2026-12-11). Everything here is open to change.
+Status: draft 0.33 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1118,8 +1118,15 @@ drive. Those all take a pasted file. So, decided 2026-12-11:
   a file dragged onto the window; a file opened from the file manager
   (§10); and one found in Downloads. On drawing the list and on the window
   regaining focus, the app lists `*.topdrawer` in Downloads (names and
-  times only) and offers the newest that is under three days old and that
-  it has not opened, set aside or written itself. Which names have been
+  times only) and offers the newest that is under three days old, that it
+  has not opened or set aside, and that it is waiting for. To tell, it
+  reads the file and asks the shell (`peek_file`, which changes nothing):
+  wanted means changes whose sender is another device in a space that is
+  here, or a welcome while a join is under way. A file this device made,
+  a backup, a file for a space that is not here, and anything else are
+  passed over without a word. (First built on a list of names this device
+  had written, which missed files from before the list existed and
+  offered the device its own files and backups: Nick, 2026-12-11.) Which names have been
   dealt with is kept in the interface's local storage, not in the store.
   After a sync or welcome file from Downloads is taken in, it offers to
   move it to the bin; never a backup.
