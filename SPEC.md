@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.33 (2026-12-11). Everything here is open to change.
+Status: draft 0.34 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -772,6 +772,33 @@ question nobody should have to answer.
 - **Taking a space off a device.** A removed device is never told (§7.5),
   so it cannot wait to find out: any space but the last can be taken off
   the device it is on. The others are not told.
+
+### 8.6 Changing the passphrase (built)
+
+The store key is random and the passphrase only wraps it (`key.tdk`), so a
+new passphrase could be had by wrapping the same key again. That is not
+enough: someone who copied `key.tdk` while the old passphrase was in use
+would hold a key that still opens the data files as they are now. So a
+change of passphrase also makes a **new store key** and seals every `.tds`
+file under it.
+
+- Asked for: the passphrase in use (checked against the key file, not
+  just against the open session) and the new one, at least 8 characters.
+  Only on a device unlocked by passphrase; a phone uses its keystore.
+- Several files cannot be replaced in one step, so the key file is the
+  switch. (1) `key.tdk` is written under the new passphrase holding the
+  new key and the old. From this moment the old passphrase is refused.
+  (2) Each `.tds` file is opened with the old key and sealed with the new,
+  one atomic write each. (3) `key.tdk` is written again without the old
+  key. Stopped anywhere after (1), the next unlock sees the old key still
+  listed and finishes (2) and (3) before reading anything; a file already
+  under the new key is left alone.
+- Key files from before this hold the bare store key and are still read.
+- Not touched: backups (locked by the recovery words), the keys this
+  device uses with others, other devices.
+- Limits, stated in the guide: the earlier copy still opens the data as
+  it was when copied; and on flash storage the replaced files may linger
+  in unused blocks, beyond the app's reach.
 
 ## 9. Platform and "zero hosting" reality check
 

@@ -1151,3 +1151,40 @@ fn only_a_file_this_device_is_waiting_for_is_offered() {
     assert_eq!(peek(&mut dave, &admitted["welcome"]), json!({ "kind": "welcome", "wanted": true }));
     assert_eq!(peek(&mut carol, &admitted["welcome"]), json!({ "kind": "welcome", "wanted": false }));
 }
+
+/// A new passphrase comes with a new key for everything stored, so a copy
+/// of the key file taken earlier opens nothing that is here now.
+#[test]
+fn changing_the_passphrase() {
+    let dir = Dir::new("passphrase");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    let item = add(&mut shell, &space, "login", &[("title", "text", "Bank"), ("password", "secret", "hunter2")]);
+    let taken = std::fs::read(dir.0.join("key.tdk")).unwrap();
+    let before = std::fs::read(dir.0.join("profile.tds")).unwrap();
+
+    let change = |s: &mut Shell<OsEntropy>, current: &str, new: &str| s.call("change_passphrase", &json!({ "current": current, "new": new }), NOW);
+    assert!(change(&mut shell, "wrong horse", "a better passphrase").unwrap_err().contains("you use now is not right"));
+    assert!(change(&mut shell, "correct horse", "short").unwrap_err().contains("at least 8"));
+    change(&mut shell, "correct horse", "a better passphrase").unwrap();
+
+    // Still open, and what is saved from now on is under the new key.
+    add(&mut shell, &space, "note", &[("title", "text", "After")]);
+    assert_ne!(std::fs::read(dir.0.join("profile.tds")).unwrap(), before);
+
+    // After a restart only the new passphrase unlocks, and everything is there.
+    let mut shell = dir.shell();
+    assert!(shell.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap_err().contains("not right"));
+    shell.call("unlock", &json!({ "passphrase": "a better passphrase" }), NOW).unwrap();
+    assert_eq!(shell.call("space", &json!({ "space": space }), NOW).unwrap()["items"].as_array().unwrap().len(), 2);
+    assert_eq!(shell.call("reveal", &json!({ "space": space, "item": item, "field": "password" }), NOW).unwrap(), "hunter2");
+    // Locked, it cannot be changed.
+    shell.call("lock", &json!({}), NOW).unwrap();
+    assert!(change(&mut shell, "a better passphrase", "yet another one").unwrap_err().contains("locked"));
+
+    // Someone who copied the key file earlier and knows the old passphrase
+    // puts their copy back: it unwraps the old key, which opens nothing now.
+    std::fs::write(dir.0.join("key.tdk"), &taken).unwrap();
+    let mut thief = dir.shell();
+    assert!(thief.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap_err().contains("cannot be opened"));
+}

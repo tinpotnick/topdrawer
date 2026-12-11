@@ -67,7 +67,7 @@ test('what belongs to the device takes everything beside the first column', asyn
   await expect(page.locator('#layer .sheet h2')).toHaveText('This device');
   await expect(page.locator('#list')).toBeHidden();
   await expect(pressed).toHaveText('This device');
-  await expect(page.locator('#layer .sheet .row .title')).toHaveText(['Backup', 'Open a file', 'Import', 'Export', 'Lock']);
+  await expect(page.locator('#layer .sheet .row .title')).toHaveText(['Backup', 'Open a file', 'Import', 'Export', 'Change passphrase', 'Lock']);
 
   // What is opened from it still belongs to it.
   await page.click('#layer .sheet .row:has-text("Export")');
@@ -128,4 +128,38 @@ test('a new space made while an item is open is the one shown', async ({ page, d
   await page.click('#layer .sheet button[type=submit]');
   await expect(page.locator('#list .list-top h1')).toHaveText('Home');
   await expect(page.locator('#side .side-btn[aria-current="true"] .name')).toHaveText('Home');
+});
+
+test('the passphrase is changed from This device', async ({ page, device }) => {
+  const d = await withItems(device);
+  await signIn(page, d);
+  await page.click('.side-btn:has-text("This device")');
+  await page.click('#layer .sheet .row:has-text("Change passphrase")');
+  const panel = page.locator('#layer .sheet');
+  await expect(panel.locator('h2')).toHaveText('Change passphrase');
+  // It belongs to the device, so it keeps the full width.
+  await expect(page.locator('#list')).toBeHidden();
+  const [current, fresh, again] = [panel.locator('input').nth(0), panel.locator('input').nth(1), panel.locator('input').nth(2)];
+
+  await current.fill('not the one');
+  await fresh.fill('a better passphrase');
+  await again.fill('a different one');
+  await panel.locator('button[type=submit]').click();
+  await expect(panel.locator('p.error')).toHaveText('The two new passphrases are not the same.');
+  await again.fill('a better passphrase');
+  await panel.locator('button[type=submit]').click();
+  await expect(panel.locator('p.error')).toHaveText('The passphrase you use now is not right.');
+  await current.fill('correct horse');
+  await panel.locator('button[type=submit]').click();
+  await expect(page.locator('#toast')).toHaveText('Passphrase changed');
+  await expect(panel).toHaveCount(0);
+
+  // Locked, the old one is refused and the new one lets you in.
+  await page.keyboard.press('Control+l');
+  await page.fill('.gate form input', 'correct horse');
+  await page.click('.gate form button[type=submit]');
+  await expect(page.locator('.gate p.error')).toContainText('not right');
+  await page.fill('.gate form input', 'a better passphrase');
+  await page.click('.gate form button[type=submit]');
+  await expect(page.locator('#list .row .title')).toHaveText(['Bank', 'Films', 'Wifi']);
 });

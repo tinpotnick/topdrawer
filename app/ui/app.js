@@ -1046,6 +1046,9 @@ function deviceMenu() {
       h('button.row', { onclick: takeOut }, glyph('send'),
         h('span.text', null, h('div.title', null, 'Export'),
           h('div.sub.wrap', null, 'A file another password app can read.'))),
+      !deviceLock && h('button.row', { onclick: changePassphrase }, glyph('login'),
+        h('span.text', null, h('div.title', null, 'Change passphrase'),
+          h('div.sub.wrap', null, 'The one you type to unlock Top Drawer on this device.'))),
       h('button.row', { onclick: lock }, glyph('lock'),
         h('span.text', null, h('div.title', null, 'Lock')))),
     h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
@@ -1053,6 +1056,28 @@ function deviceMenu() {
   layer.dataset.menu = 'device';
   setSolo();
   if (isWide()) drawSide(history.state || {});
+}
+
+/// A new passphrase for this device. Everything stored here is locked
+/// again under a new key at the same time.
+function changePassphrase() {
+  const secret = (label, autocomplete) => input(label, { type: 'password', autocomplete, required: true });
+  const [currentField, current] = secret('The passphrase you use now', 'current-password');
+  const [freshField, fresh] = secret('New passphrase', 'new-password');
+  const [againField, again] = secret('New passphrase again', 'new-password');
+  const errorLine = h('p.error');
+  const form = h('form', null, currentField, freshField, againField, errorLine,
+    h('p.soft.small', null, 'At least 8 characters. If you forget it, nobody can recover it and what is on this device is lost, so a backup is worth having first.'),
+    h('div.actions', null,
+      h('button.btn', { type: 'button', onclick: closeSheet }, 'Cancel'),
+      h('button.btn.primary', { type: 'submit' }, 'Change it')));
+  submit(form, errorLine, async () => {
+    if (fresh.value !== again.value) throw 'The two new passphrases are not the same.';
+    await call('change_passphrase', { current: current.value, new: fresh.value });
+    closeSheet();
+    toast('Passphrase changed');
+  });
+  sheet('Change passphrase', form);
 }
 
 function forgetSpace(space) {

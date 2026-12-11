@@ -118,8 +118,34 @@ impl<E: Entropy> Shell<E> {
                 self.finish_setup(args, key, now)
             }
             "unlock" => {
-                let key = self.store.open_with_passphrase(&text(args, "passphrase")?)?;
-                self.unlock(key)
+                let unlocked = self.store.open_with_passphrase(&text(args, "passphrase")?)?;
+                // A change of passphrase that was stopped part way is finished
+                // before anything is read.
+                self.store.rekey_finish(&unlocked, &mut self.entropy)?;
+                self.unlock(unlocked.key)
+            }
+            // A new passphrase, and with it a new key for everything stored
+            // here, so that an old copy of the key file opens nothing.
+            "change_passphrase" => {
+                if self.open.is_none() {
+                    return Err("Top Drawer is locked.".into());
+                }
+                if self.lock_kind() != Some(Lock::Passphrase) {
+                    return Err("This device is unlocked by its own lock, not a passphrase.".into());
+                }
+                let fresh = text(args, "new")?;
+                if fresh.chars().count() < MIN_PASSPHRASE {
+                    return Err(format!("Use a passphrase of at least {MIN_PASSPHRASE} characters."));
+                }
+                let current = self.store.open_with_passphrase(&text(args, "current")?).map_err(|e| {
+                    if e.contains("not right") { "The passphrase you use now is not right.".to_string() } else { e }
+                })?;
+                let unlocked = self.store.rekey_begin(&fresh, &current.key, &mut self.entropy)?;
+                self.store.rekey_finish(&unlocked, &mut self.entropy)?;
+                if let Some(open) = self.open.as_mut() {
+                    open.key = unlocked.key;
+                }
+                Ok(json!({}))
             }
             "lock" => {
                 self.open = None;

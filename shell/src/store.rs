@@ -8,8 +8,15 @@
 //! ```
 //!
 //! Every `.tds` file is a sealed file (SPEC.md §8.2) under the store key.
-//! The store key is random; the passphrase or the keystore only unwraps it,
-//! so changing how the device unlocks never rewrites the data.
+//! The store key is random; the passphrase or the keystore only unwraps it.
+//!
+//! Changing the passphrase also changes the store key (SPEC.md §8.6), so
+//! that an old copy of `key.tdk` opens nothing that is here now. Several
+//! files cannot be replaced in one step, so the key file is: first it is
+//! written under the new passphrase holding the new key *and* the old one,
+//! then each `.tds` file is sealed again under the new key, then the key
+//! file is written once more without the old key. Stopped anywhere, the
+//! next unlock finds the old key still listed and finishes the job.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -23,6 +30,25 @@ const KEY_FILE: [u8; 4] = *b"TDK1";
 const PASSPHRASE_KEY: &str = "key.tdk";
 const DEVICE_KEY: &str = "key.dev";
 const PROFILE: &str = "profile.tds";
+
+/// What `key.tdk` holds. Files from before the passphrase could be changed
+/// hold the store key alone.
+#[derive(Serialize, Deserialize)]
+struct KeyFile {
+    key: Key,
+    /// Set only while the store is part way from this key to `key`.
+    #[serde(default)]
+    old: Option<Key>,
+}
+
+/// The store key as unlocked by a passphrase.
+pub struct Unlocked {
+    pub key: Key,
+    /// The key before a change of passphrase that did not finish.
+    pub old: Option<Key>,
+    /// The key made from the passphrase, to write the key file again.
+    wrap: Key,
+}
 
 /// Random bytes from the operating system.
 pub struct OsEntropy;
@@ -127,13 +153,49 @@ impl Store {
         Ok(key)
     }
 
-    pub fn open_with_passphrase(&self, passphrase: &str) -> Result<Key, String> {
+    pub fn open_with_passphrase(&self, passphrase: &str) -> Result<Unlocked, String> {
         let sealed = self.read(PASSPHRASE_KEY)?;
-        let (plain, _) = vault::open_with_passphrase(&sealed, KEY_FILE, passphrase).map_err(|e| match e {
+        let (plain, wrap) = vault::open_with_passphrase(&sealed, KEY_FILE, passphrase).map_err(|e| match e {
             vault::VaultError::WrongKeyOrDamaged => "That passphrase is not right.".to_string(),
             other => format!("The key file cannot be read: {other}."),
         })?;
-        from_cbor(&plain).ok_or_else(|| "The key file is damaged.".to_string())
+        if let Some(file) = from_cbor::<KeyFile>(&plain) {
+            return Ok(Unlocked { key: file.key, old: file.old, wrap });
+        }
+        let key = from_cbor(&plain).ok_or_else(|| "The key file is damaged.".to_string())?;
+        Ok(Unlocked { key, old: None, wrap })
+    }
+
+    /// The first step of changing the passphrase: from here on only the
+    /// new passphrase unlocks, and the key file knows both store keys.
+    pub fn rekey_begin(&self, passphrase: &str, old: &Key, entropy: &mut impl Entropy) -> Result<Unlocked, String> {
+        let key = Key::random(entropy);
+        let wrap = Key::from_passphrase(passphrase, Stretch::STORE, entropy).map_err(|e| e.to_string())?;
+        let file = KeyFile { key: key.clone(), old: Some(old.clone()) };
+        self.write(PASSPHRASE_KEY, &vault::seal(KEY_FILE, b"", &wrap, &to_cbor(&file), entropy))?;
+        Ok(Unlocked { key, old: Some(old.clone()), wrap })
+    }
+
+    /// Seal every data file under the new key, then drop the old key from
+    /// the key file. Safe to run again after being stopped: a file already
+    /// under the new key is left as it is.
+    pub fn rekey_finish(&self, unlocked: &Unlocked, entropy: &mut impl Entropy) -> Result<(), String> {
+        let Some(old) = &unlocked.old else { return Ok(()) };
+        let listing = fs::read_dir(&self.dir).map_err(|e| format!("The store cannot be read: {e}."))?;
+        for entry in listing.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".tds") {
+                continue;
+            }
+            let sealed = self.read(&name)?;
+            if vault::open(&sealed, vault::STORE, &unlocked.key).is_ok() {
+                continue;
+            }
+            let plain = vault::open(&sealed, vault::STORE, old).map_err(|e| format!("{name} cannot be opened: {e}."))?;
+            self.write(&name, &vault::seal(vault::STORE, b"", &unlocked.key, &plain, entropy))?;
+        }
+        let file = KeyFile { key: unlocked.key.clone(), old: None };
+        self.write(PASSPHRASE_KEY, &vault::seal(KEY_FILE, b"", &unlocked.wrap, &to_cbor(&file), entropy))
     }
 
     /// A new store key in the form the platform keystore is to wrap.
@@ -221,4 +283,45 @@ impl Store {
 
 fn space_file(id: SpaceId) -> String {
     format!("{id}.tds")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A change of passphrase stopped at any point is finished by the next
+    /// unlock, and never leaves a file that neither key opens.
+    #[test]
+    fn a_change_of_passphrase_that_was_interrupted() {
+        let dir = std::env::temp_dir().join(format!("topdrawer-rekey-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::new(&dir);
+        let mut entropy = OsEntropy;
+        let old = store.create_with_passphrase("the old one", &mut entropy).unwrap();
+        let profile = Profile { version: 1, person: "Bob".into(), device: "Laptop".into(), spaces: vec![], joining: None, backup_key: None };
+        store.save_profile(&old, &profile, &mut entropy).unwrap();
+        let sealed = |key: &Key, entropy: &mut OsEntropy| vault::seal(vault::STORE, b"", key, b"a space", entropy);
+        store.write("one.tds", &sealed(&old, &mut entropy)).unwrap();
+        store.write("two.tds", &sealed(&old, &mut entropy)).unwrap();
+
+        // Stopped straight after the key file is written: no data file moved.
+        let begun = store.rekey_begin("the new one", &old, &mut entropy).unwrap();
+        assert!(store.open_with_passphrase("the old one").is_err());
+        // Or part way: one file is already under the new key.
+        store.write("one.tds", &sealed(&begun.key, &mut entropy)).unwrap();
+
+        // The next unlock sees the unfinished change and completes it.
+        let again = store.open_with_passphrase("the new one").unwrap();
+        assert!(again.key == begun.key && again.old.as_ref() == Some(&old));
+        store.rekey_finish(&again, &mut entropy).unwrap();
+        for name in ["one.tds", "two.tds", PROFILE] {
+            let bytes = store.read(name).unwrap();
+            assert!(vault::open(&bytes, vault::STORE, &again.key).is_ok(), "{name} under the new key");
+            assert!(vault::open(&bytes, vault::STORE, &old).is_err(), "{name} no longer under the old key");
+        }
+        assert_eq!(store.load_profile(&again.key).unwrap().person, "Bob");
+        // And the old key is gone from the key file.
+        assert!(store.open_with_passphrase("the new one").unwrap().old.is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

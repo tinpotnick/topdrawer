@@ -21,6 +21,15 @@ device ("Phone", "Laptop").
 - **On a computer** you choose a passphrase of at least 8 characters. If you
   forget it, nobody can recover it and what is on that computer is lost.
 
+**Changing the passphrase.** On a computer, press **This device**, then
+**Change passphrase**. Type the one you use now, then the new one twice.
+Top Drawer locks everything on the computer again with a fresh key at the
+same time, so if someone copied your files while the old passphrase was in
+use, their copy cannot open what is on the computer now. Their copy still
+holds whatever was in it on the day they took it, so if you think that has
+happened, change the passwords that matter as well. Your backups, your
+other devices and the people you share with are not affected.
+
 Top Drawer locks itself after 5 minutes without a touch, or 2 minutes after
 you switch away from it.
 
@@ -414,6 +423,10 @@ hands, change the passwords it could see.
   backup or a file for another device (both locked), ten minutes for an
   unlocked file you exported. It is in Top Drawer's private storage, which
   other apps cannot read, and is then removed.
+- **A copy of your computer's files taken before you changed the
+  passphrase.** Changing the passphrase stops that copy opening anything
+  newer. It cannot reach into the copy: with the old passphrase, whoever
+  has it can still read what was there at the time.
 - **A backup file is only as safe as your recovery words.** Anyone who has
   both the file and the words can read everything. Someone holding only the
   file cannot read it, but can see its size, when it was made, and how many
