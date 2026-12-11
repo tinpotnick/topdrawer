@@ -75,6 +75,7 @@ fn serve(mut stream: TcpStream, shell: &mut Shell<OsEntropy>, ui: &Path) -> std:
                 Some("js") => "text/javascript; charset=utf-8",
                 Some("css") => "text/css; charset=utf-8",
                 Some("svg") => "image/svg+xml",
+                Some("woff2") => "font/woff2",
                 _ => "application/octet-stream",
             };
             respond(&mut stream, "200 OK", kind, &bytes)

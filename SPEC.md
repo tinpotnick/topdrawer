@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.11 (2026-12-10). Everything here is open to change.
+Status: draft 0.12 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1008,8 +1008,18 @@ combined, before the app is restyled.
   it feels like one of the phone's own apps. Least distinctive, most
   familiar.
 
-Undecided: which direction; which typeface; whether the app should have a
-mark of its own beyond the drawer glyph.
+Decided (2026-12-11): **B, Warm**, with Figtree for text and JetBrains Mono
+for secrets. The mock-ups are kept in `design/`. Still undecided: whether the
+app should have a mark of its own beyond the drawer glyph.
+
+As built: the app follows the mock-up of B. A space takes one of six colours
+by its place in the list of spaces on that device, so the colour is the
+device's own, like the space's name (§4.4); choosing a colour is left for the
+functional pass. Three things moved to fit the layout, with no change to what
+they do: *Send* and *Open a file* sit in one strip on a shared space's
+screen; *Move* and *Delete* are under ⋯ on an item, leaving *Edit* as its
+main action; and the first date on an item that counts down is shown large
+above its details.
 
 ### 13.6 Kept for the functional pass
 

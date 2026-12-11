@@ -153,6 +153,9 @@ through every screen.
 The recovery phrase words are the EFF long word list (`core/src/words.txt`),
 by the Electronic Frontier Foundation, CC BY 3.0.
 
+The typefaces shipped in `app/ui/fonts` are Figtree and JetBrains Mono, both
+under the SIL Open Font License 1.1 (licence texts alongside them).
+
 ## Design mock-ups
 
 Open `design/looks.html` in a browser. It shows three candidate looks side by

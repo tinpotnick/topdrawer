@@ -65,6 +65,11 @@ const ICONS = {
   receive: '<path d="M12 4v11M7.500 10.500L12 15l4.500-4.500M5 14v4a2 2 0 002 2h10a2 2 0 002-2v-4"/>',
   device: '<rect x="7" y="3" width="10" height="18" rx="2.500"/><path d="M11 18h2"/>',
   check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
+  next: '<path d="M9 5l7 7-7 7"/>',
+  edit: '<path d="M4 20l1-4.500L15.500 5a2.100 2.100 0 013 0l.500.500a2.100 2.100 0 010 3L8.500 19z"/><path d="M13.500 7l3.500 3.500"/>',
+  search: '<circle cx="11" cy="11" r="6.500"/><path d="M20 20l-4.200-4.200"/>',
+  move: '<path d="M4 12h15M13 6l6 6-6 6"/>',
+  bin: '<path d="M5 7h14M10 7V4.500h4V7M7 7l.800 12.500h8.400L17 7M10 11v5M14 11v5"/>',
 };
 
 function icon(name, size = 22) {
@@ -112,10 +117,18 @@ function dueText(due) {
   return due.days > 0 ? `${ahead} in ${span}` : `${behind} ${span} ago`;
 }
 
-function dueTag(due) {
+/// The short form for a large figure: "23 days", "Today", "Overdue".
+function dueShort(days) {
+  if (days < 0) return 'Overdue';
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Tomorrow';
+  return days < 60 ? `${days} days` : days < 730 ? `${Math.round(days / 30.4)} months` : `${Math.round(days / 365.25)} years`;
+}
+
+function dueTag(due, short = false) {
   if (!due) return null;
   const urgency = due.days < 0 ? 'late' : due.days <= 14 ? 'soon' : '';
-  return h(`span.tag${urgency ? '.' + urgency : ''}`, null, dueText(due));
+  return h(`span.tag${urgency ? '.' + urgency : ''}`, null, short ? dueShort(due.days) : dueText(due));
 }
 
 function byline(by) {
@@ -232,7 +245,7 @@ function closeSheet() {
 }
 
 function sheet(title, ...content) {
-  const box = h('div.sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabIndex: -1 }, h('h3', null, title), ...content);
+  const box = h('div.sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabIndex: -1 }, h('div.grab'), h('h2', null, title), ...content);
   layer.replaceChildren(box);
   // Typing starts in the first field; otherwise focus just moves inside.
   (box.querySelector('input, select, textarea') || box).focus();
@@ -277,6 +290,21 @@ function confirmSheet(title, message, actionLabel, action) {
 /// Replace the screen. Conditional parts may be false or null.
 function draw(...parts) {
   app.replaceChildren(...parts.flat().filter((p) => p !== null && p !== undefined && p !== false));
+  app.className = '';
+  if (motion) {
+    void app.offsetWidth; // so the same movement can run twice in a row
+    app.className = `in-${motion}`;
+  }
+  motion = '';
+}
+
+/// How the next screen arrives: 'fwd', 'back', 'fade', or '' for no movement.
+let motion = '';
+
+/// Each space has a colour of its own, by its place in the list.
+function setHue(spaceId) {
+  const at = overview ? overview.spaces.findIndex((s) => s.id === spaceId) : -1;
+  document.documentElement.dataset.hue = String(Math.max(at, 0) % 6);
 }
 
 /// A screen of steps: a heading, then its parts spaced evenly.
@@ -294,6 +322,7 @@ function go(screen, params = {}, replace = false) {
   const state = { screen, ...params };
   if (replace) history.replaceState(state, '');
   else history.pushState(state, '');
+  motion = replace ? 'fade' : 'fwd';
   render();
 }
 
@@ -302,6 +331,7 @@ async function render() {
   const state = history.state?.screen ? history.state : { screen: 'home' };
   try {
     overview = await call('overview', { today: today() });
+    setHue(state.space || (state.screen === 'home' ? currentSpace().id : null));
     await screens[state.screen](state);
   } catch (err) {
     if (String(err).includes('locked')) return start();
@@ -311,7 +341,7 @@ async function render() {
   window.scrollTo(0, 0);
 }
 
-window.addEventListener('popstate', () => { if (overview) render(); });
+window.addEventListener('popstate', () => { if (overview) { motion = 'back'; render(); } });
 
 // ---- first run and lock ----------------------------------------------------
 
@@ -325,6 +355,8 @@ async function start() {
 }
 
 function gate(...content) {
+  app.className = 'in-fade';
+  setHue(null);
   app.replaceChildren(h('div.gate', null, h('div.mark', null, icon('drawer', 44)), ...content));
 }
 
@@ -415,36 +447,52 @@ async function showHome() {
   const space = currentSpace();
   const list = await call('space', { space: space.id, today: today() });
 
-  const chips = h('div.chips', null,
-    overview.spaces.map((s) => h('button.chip', {
-      'aria-pressed': String(s.id === space.id),
-      onclick: () => { localStorage.setItem('space', s.id); render(); },
-    }, s.name)),
-    h('button.chip.add', { onclick: addSpace }, '+ New space'));
-
   const shared = space.devices > 1;
+  const items = count(list.items.length, 'item');
+  const where = !shared ? 'only on this device'
+    : space.people === 1 ? `on your ${space.devices} devices`
+    : `${count(space.people, 'person', 'people')}, ${space.devices} devices`;
+  const searching = list.items.length > 6;
+
+  const hero = h(`header.hero${searching ? '.over' : ''}`, null,
+    h('div.tabs-line', null,
+      h('div.tabs', null,
+        overview.spaces.map((s) => h('button.tab', {
+          'aria-pressed': String(s.id === space.id),
+          onclick: () => { localStorage.setItem('space', s.id); motion = 'fade'; render(); },
+        }, s.name)),
+        h('button.tab.add', { 'aria-label': 'New space', title: 'New space', onclick: addSpace }, icon('plus', 20))),
+      h('button.icon-btn', { 'aria-label': 'Lock', title: 'Lock', onclick: lock }, icon('lock'))),
+    h('div.hero-line', null,
+      h('div.grow', null,
+        h('h1', null, space.name),
+        shared
+          ? h('button.where', { onclick: () => go('members', { space: space.id }) }, `${items} · ${where}`)
+          : h('p.where', null, `${items} · ${where}`)),
+      h('button.icon-btn', { 'aria-label': `More for ${space.name}`, onclick: () => spaceMenu(space) }, icon('more'))));
+
   const notices = [
-    overview.joining && h('button.notice', { onclick: () => go('join') },
+    overview.joining && h('button.nudge', { onclick: () => go('join') }, glyph('people'),
       h('span.text', null, h('strong', null, 'Joining a space'),
-        overview.joining.from ? `Waiting for the file from ${overview.joining.from.person}.` : 'Not finished yet.'),
-      h('span.link', null, 'Continue')),
-    !space.member && h('div.notice.warn', null,
+        h('span', null, overview.joining.from ? `Waiting for the file from ${overview.joining.from.person}.` : 'Not finished yet.')),
+      h('span.go', null, 'Continue')),
+    !space.member && h('div.nudge.warn', null,
       h('span.text', null, h('strong', null, 'This device was removed from this space'),
-        'It keeps what it already had. Nothing new will arrive, and changes made here go nowhere.')),
+        h('span', null, 'It keeps what it already had. Nothing new will arrive, and changes made here go nowhere.'))),
   ];
-  const sync = shared && space.member && h('div.sync', null,
-    h(`button.btn${space.to_send > 0 ? '.primary' : ''}`, { onclick: () => sendChanges(space) }, icon('send', 18),
-      space.to_send > 0 ? `Send ${count(space.to_send, 'change')}` : 'Send'),
-    h('button.btn', { onclick: openFile }, icon('receive', 18), 'Open a file'));
+  const sync = shared && space.member && h('div.nudge', null, glyph('send'),
+    h('div.text', null,
+      h('strong', null, space.to_send > 0 ? `${count(space.to_send, 'change')} to send` : 'Nothing new to send'),
+      h('button.link', { onclick: openFile }, 'Open a file someone sent')),
+    h(`button.go${space.to_send > 0 ? '' : '.plain'}`, { onclick: () => sendChanges(space) }, 'Send'));
 
   const coming = overview.coming_up.length > 0 && h('section.section', null,
     h('h2', null, 'Coming up'),
-    h('div.card', null, overview.coming_up.map((c) => h('button.row', {
+    h('div.cards', null, overview.coming_up.map((c) => h('button.due-card', {
       onclick: () => { localStorage.setItem('space', c.space); go('item', { space: c.space, item: c.id }); },
-    }, glyph(c.type),
-      h('span.text', null, h('div.title', null, c.title),
-        h('div.sub', null, `${showDate(c.due.date)} · ${c.space_name}`)),
-      dueTag(c.due)))));
+    }, h(`span.big${c.due.days < 0 ? '.late' : ''}`, null, dueShort(c.due.days)),
+      h('span.title', null, c.title),
+      h('span.sub', null, `${showDate(c.due.date)} · ${c.space_name}`)))));
 
   const rows = h('div.card');
   const drawRows = (filter) => {
@@ -457,42 +505,32 @@ async function showHome() {
       onclick: () => go('item', { space: space.id, item: it.id }),
     }, glyph(it.type),
       h('span.text', null, h('div.title', null, it.title), it.summary && h('div.sub', null, it.summary)),
-      it.conflict ? h('span.tag.clash', null, 'Check') : dueTag(it.due))));
+      it.conflict ? h('span.tag.clash', null, 'Check') : dueTag(it.due, true),
+      h('span.chev', null, icon('next', 20)))));
     if (shown.length === 0) rows.append(h('div.empty', null, 'Nothing matches.'));
   };
 
-  const search = h('input.search', { type: 'search', placeholder: `Search ${space.name}`, 'aria-label': `Search ${space.name}`, oninput: () => drawRows(search.value) });
-  const items = count(list.items.length, 'item');
-  const where = !shared ? 'only on this device'
-    : space.people === 1 ? `on your ${space.devices} devices`
-    : `${count(space.people, 'person', 'people')}, ${space.devices} devices`;
+  const search = h('input', { type: 'search', placeholder: `Search ${space.name}`, 'aria-label': `Search ${space.name}`, oninput: () => drawRows(search.value) });
 
   let body;
   if (list.items.length === 0) {
-    body = h('div.card', null, h('div.empty', null,
+    body = h('div.empty', null,
       h('strong', null, `Nothing in ${space.name} yet`),
-      'Add an insurance policy, a login, a passport number or a note.'));
+      'Add an insurance policy, a login, a passport number or a note.');
   } else {
     drawRows('');
-    body = [list.items.length > 6 && search, rows];
+    body = [h('h2', null, coming ? 'Everything' : `In ${space.name}`), rows];
   }
 
   draw(
-    h('header.bar', null,
-      h('div.wordmark.grow', null, icon('drawer', 26), 'Top Drawer'),
-      h('button.icon-btn', { 'aria-label': 'Lock', title: 'Lock', onclick: lock }, icon('lock'))),
-    chips,
+    hero,
+    searching && h('label.find', null, icon('search', 20), search),
     notices,
+    sync,
     coming,
-    h('section.section', null,
-      h('div.space-line', null,
-        shared
-          ? h('button.link.plain.small', { onclick: () => go('members', { space: space.id }) }, `${items} · ${where}`)
-          : h('p.small.soft', null, `${items} · ${where}`),
-        h('button.icon-btn', { 'aria-label': `More for ${space.name}`, onclick: () => spaceMenu(space) }, icon('more'))),
-      sync,
-      body),
-    h('button.fab', { onclick: () => pickType(space) }, icon('plus'), 'Add'));
+    h('section.section', null, body),
+    h('button.fab', { 'aria-label': `Add to ${space.name}`, title: 'Add', onclick: () => pickType(space) }, icon('plus', 28)));
+  app.classList.add('has-fab');
 }
 
 function nameSheet(title, value, action, onSave) {
@@ -522,7 +560,7 @@ function addSpace() {
       h('button.row', { onclick: () => go('join') }, glyph('people'),
         h('span.text', null, h('div.title', null, 'Join a space'),
           h('div.sub.wrap', null, 'One that somebody else, or another device of yours, already has.')))),
-    h('button.btn.wide', { onclick: closeSheet }, 'Cancel'));
+    h('button.btn.wide.quiet', { onclick: closeSheet }, 'Cancel'));
 }
 
 function spaceMenu(space) {
@@ -538,7 +576,7 @@ function spaceMenu(space) {
       }, glyph('note'),
         h('span.text', null, h('div.title', null, 'Rename'),
           h('div.sub.wrap', null, 'The name is yours alone. Others can call the space what they like.')))),
-    h('button.btn.wide', { onclick: closeSheet }, 'Close'));
+    h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
 }
 
 // ---- files between devices -------------------------------------------------
@@ -568,7 +606,7 @@ async function openFile() {
   try {
     got = await pickFile();
   } catch (err) {
-    sheet('That file could not be opened', h('p', null, String(err)), h('button.btn.wide', { onclick: closeSheet }, 'Close'));
+    sheet('That file could not be opened', h('p', null, String(err)), h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
     return;
   }
   if (!got) return;
@@ -581,7 +619,7 @@ async function openFile() {
       h('p', null, `This device now has the space ${got.from.person} shares. It is called “${got.name}” here; you can rename it.`),
       h('p.soft.small', null, `One more step: ${got.from.person} cannot read what you add until a file from this device reaches them.`),
       h('button.btn.primary.wide', { onclick: () => { closeSheet(); sendChanges(space); } }, icon('send', 18), 'Send a file back'),
-      h('button.btn.wide', { onclick: closeSheet }, 'Later'));
+      h('button.btn.wide.quiet', { onclick: closeSheet }, 'Later'));
     return;
   }
   const lines = [
@@ -604,9 +642,9 @@ async function showMembers({ space }) {
 
   draw(
     h('header.bar', null,
-      h('button.icon-btn', { 'aria-label': 'Back', onclick: () => history.back() }, icon('back')),
-      h('h1.grow', null, 'People and devices')),
-    h('p.soft.small.lead', null, `Everyone here sees everything in ${m.name}.`),
+      h('button.icon-btn', { 'aria-label': 'Back', onclick: () => history.back() }, icon('back'))),
+    h('h1', null, 'People and devices'),
+    h('p.lead', null, `Everyone here sees everything in ${m.name}.`),
     m.people.map((p) => h('section.section', null,
       h('h2', null, p.you ? `${p.name} (you)` : p.name),
       h('div.card', null, p.devices.map((d) => h('div.row', null, glyph('device'),
@@ -620,7 +658,7 @@ async function showMembers({ space }) {
       h('div.card', null, m.removed.map((r) => h('div.row', null, glyph('device'),
         h('span.text', null, h('div.title', null, `${r.person}’s ${r.device}`),
           h('div.sub.wrap', null, `Removed ${ago(r.at)} by ${byline(r.by)}`)))))),
-    m.member && h('button.btn.wide', { onclick: () => go('admit', { space }) }, icon('plus', 18), 'Add a person or device'));
+    m.member && h('footer.dock', null, h('button.btn.primary', { onclick: () => go('admit', { space }) }, icon('plus', 20), 'Add a person or device')));
 }
 
 /// A place to give a code. The camera comes later; until then it is pasted.
@@ -634,12 +672,19 @@ function codeEntry(label, action, onCode) {
 }
 
 function copyCode(code) {
-  return h('button.link.small', { onclick: () => copy(code) }, 'Copy the code instead');
+  return h('button.link.center', { onclick: () => copy(code) }, 'Copy the code instead');
 }
 
-function steps(current, labels) {
-  return h('ol.steps', null, labels.map((label, i) =>
-    h(`li${i < current ? '.done' : i === current ? '.now' : ''}`, null, h('span.dot', null, i < current ? icon('check', 14) : String(i + 1)), label)));
+/// The top of a screen of steps: where you are, and what this step is.
+function flowTop(title, step, labels) {
+  const at = Math.min(step, labels.length - 1);
+  return [
+    h('header.bar', null,
+      h('button.icon-btn', { 'aria-label': 'Back', onclick: () => history.back() }, icon('back')),
+      h('span.title.grow', null, title),
+      h('span.count', null, `Step ${at + 1} of ${labels.length}`)),
+    h('ol.steps', { 'aria-hidden': 'true' }, labels.map((_, i) => h(`li${i < step ? '.done' : i === step ? '.now' : ''}`))),
+    h('h1', null, labels[at])];
 }
 
 // Letting a device in: scan its code, say whose it is, show ours, send the file.
@@ -649,11 +694,7 @@ async function showAdmit({ space }) {
   if (admitting?.space !== space) admitting = { space };
   const a = admitting;
   const name = spaceName(space);
-  const top = (step) => [
-    h('header.bar', null,
-      h('button.icon-btn', { 'aria-label': 'Back', onclick: () => history.back() }, icon('back')),
-      h('h1.grow', null, 'Add a person or device')),
-    steps(step, ['Scan theirs', 'Whose is it?', 'Show yours', 'Send the file'])];
+  const top = (step) => flowTop('Add a person or device', step, ['Scan their code', 'Whose is it?', 'Show your code', 'Send the file']);
 
   if (!a.invite) {
     drawFlow(top(0),
@@ -715,13 +756,9 @@ async function showAdmit({ space }) {
 // Joining: show our code, scan theirs, open the file they send.
 async function showJoin() {
   const j = overview.joining || await call('join_start');
-  const cancel = h('button.btn.wide', { onclick: () => confirmSheet('Stop joining?', 'The code shown here stops working. You can start again at any time.', 'Stop',
+  const cancel = h('button.btn.wide.quiet', { onclick: () => confirmSheet('Stop joining?', 'The code shown here stops working. You can start again at any time.', 'Stop',
     async () => { await call('join_cancel'); history.back(); }) }, 'Stop joining');
-  const top = (step) => [
-    h('header.bar', null,
-      h('button.icon-btn', { 'aria-label': 'Back', onclick: () => history.back() }, icon('back')),
-      h('h1.grow', null, 'Join a space')),
-    steps(step, ['Show yours', 'Scan theirs', 'Open the file'])];
+  const top = (step) => flowTop('Join a space', step, ['Show your code', 'Scan their code', 'Open the file']);
 
   if (!j.from && !history.state.scan) {
     drawFlow(top(0),
@@ -757,7 +794,7 @@ function pickType(space) {
     h('div.card', null, overview.templates.map((t) => h('button.row', {
       onclick: () => go('edit', { space: space.id, type: t.name }),
     }, glyph(t.name), h('span.text', null, h('div.title', null, t.label))))),
-    h('button.btn.wide', { onclick: closeSheet }, 'Cancel'));
+    h('button.btn.wide.quiet', { onclick: closeSheet }, 'Cancel'));
 }
 
 // ---- one item --------------------------------------------------------------
@@ -773,6 +810,8 @@ function spaceName(id) {
 async function showItem({ space, item: id }) {
   const item = await call('item', { space, item: id, today: today() });
 
+  // The first date that counts down is shown large, above the rest.
+  const dated = item.fields.find((f) => f.days !== null && f.days !== undefined);
   const rows = item.fields.filter((f) => f.name !== 'title').map((f) => {
     const value = h(`div.value${f.kind === 'secret' ? '.secret' : ''}`, null,
       f.kind === 'secret' ? '••••••••••' : f.kind === 'date' ? showDate(f.value) : f.value);
@@ -785,7 +824,7 @@ async function showItem({ space, item: id }) {
       eye.setAttribute('aria-label', `${shown ? 'Hide' : 'Show'} ${f.label}`);
     } }, icon('eye', 20));
     const meta = [];
-    if (f.days !== null) meta.push(dueTag({ field: f.name, days: f.days }));
+    if (f.days !== null && f !== dated) meta.push(dueTag({ field: f.name, days: f.days }));
     if (f.conflicts > 0) meta.push(h('span.tag.clash', null, 'Edited on two devices'));
     if (f.edits > 1 || f.conflicts > 0) {
       meta.push(h('button.link', { onclick: () => showHistory(space, id, f) },
@@ -800,19 +839,30 @@ async function showItem({ space, item: id }) {
   });
 
   const others = overview.spaces.filter((s) => s.id !== space);
+  const remove = () => confirmSheet(`Delete “${item.title}”?`,
+    'It goes from every device in this space the next time they sync.', 'Delete',
+    async () => { await call('delete_item', { space, item: id }); toast('Deleted'); history.back(); });
+  const menu = () => sheet(item.title,
+    h('div.card', null,
+      others.length > 0 && h('button.row', { onclick: () => moveSheet(space, item, others) }, glyph('move'),
+        h('span.text', null, h('div.title', null, 'Move to another space'))),
+      h('button.row', { onclick: remove }, glyph('bin'),
+        h('span.text', null, h('div.title', null, 'Delete')))),
+    h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
+
   draw(
-    h('header.bar', null,
-      h('button.icon-btn', { 'aria-label': 'Back', onclick: () => history.back() }, icon('back')),
-      h('div.grow'),
-      h('button.btn', { onclick: () => go('edit', { space, item: id }) }, 'Edit')),
-    h('div.item-head', null, glyph(item.type),
-      h('div', null, h('h1', null, item.title), h('p.soft.small', null, `${typeLabel(item.type)} · ${spaceName(space)}`))),
-    rows.length > 0 ? h('div.card', null, rows) : h('div.card', null, h('div.empty', null, 'Nothing else recorded.')),
-    h('div.actions', null,
-      others.length > 0 && h('button.btn', { onclick: () => moveSheet(space, item, others) }, 'Move…'),
-      h('button.btn.danger', { onclick: () => confirmSheet(`Delete “${item.title}”?`,
-        'It goes from every device in this space the next time they sync.', 'Delete',
-        async () => { await call('delete_item', { space, item: id }); toast('Deleted'); history.back(); }) }, 'Delete')));
+    h('header.hero', null,
+      h('div.bar', null,
+        h('button.icon-btn', { 'aria-label': 'Back', onclick: () => history.back() }, icon('back')),
+        h('div.grow'),
+        h('button.icon-btn', { 'aria-label': `More for ${item.title}`, onclick: menu }, icon('more'))),
+      h('div.hero-item', null, glyph(item.type),
+        h('div.grow', null, h('h1', null, item.title), h('p', null, `${typeLabel(item.type)} in ${spaceName(space)}`)))),
+    dated && h('div.nudge.still', null,
+      h(`span.big${dated.days < 0 ? '.late' : ''}`, null, dueShort(dated.days)),
+      h('div.text', null, h('strong', null, dated.label), h('span', null, showDate(dated.value)))),
+    rows.length > 0 ? h('div.vals', null, rows) : h('div.empty.section', null, 'Nothing else recorded.'),
+    h('footer.dock', null, h('button.btn.primary', { onclick: () => go('edit', { space, item: id }) }, icon('edit', 20), 'Edit')));
 }
 
 function moveSheet(space, item, others) {
@@ -831,7 +881,7 @@ function moveSheet(space, item, others) {
       }
     } }, h('span.text', null, h('div.title', null, s.name))))),
     errorLine,
-    h('button.btn.wide', { onclick: closeSheet }, 'Cancel'));
+    h('button.btn.wide.quiet', { onclick: closeSheet }, 'Cancel'));
 }
 
 async function showHistory(space, id, field, reveal = false) {
@@ -852,7 +902,7 @@ async function showHistory(space, id, field, reveal = false) {
           render();
         } }, 'Use this'))))),
     secret && !reveal && h('button.btn.wide', { onclick: () => showHistory(space, id, field, true) }, 'Show the values'),
-    h('button.btn.wide', { onclick: closeSheet }, 'Close'));
+    h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
 }
 
 // ---- adding and editing ----------------------------------------------------
@@ -922,11 +972,10 @@ async function showEdit({ space, item: id, type }) {
   };
 
   const errorLine = h('p.error');
-  const save = h('button.btn.primary', { type: 'submit' }, 'Save');
-  save.setAttribute('form', 'edit');
-  const form = h('form', { id: 'edit' }, fields,
-    h('button.btn.wide', { type: 'button', onclick: addField }, icon('plus', 18), 'Add a field'),
-    errorLine);
+  const form = h('form.edit', null, fields,
+    h('button.link.add-field', { type: 'button', onclick: addField }, icon('plus', 20), 'Add a field'),
+    errorLine,
+    h('footer.dock', null, h('button.btn.primary', { type: 'submit' }, icon('check', 20), 'Save')));
   submit(form, errorLine, async () => {
     const set = [];
     for (const row of rows) {
@@ -944,9 +993,8 @@ async function showEdit({ space, item: id, type }) {
 
   draw(
     h('header.bar', null,
-      h('button.icon-btn', { 'aria-label': 'Cancel', onclick: () => history.back() }, icon('back')),
-      h('h1.grow', null, id ? 'Edit' : `New ${typeLabel(item.type).toLowerCase()}`),
-      save),
+      h('button.link', { onclick: () => history.back() }, 'Cancel')),
+    h('h1', null, id ? 'Edit' : `New ${typeLabel(item.type).toLowerCase()}`),
     form);
   if (!id) rows[0]?.control.focus();
 }
