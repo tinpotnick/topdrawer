@@ -5,6 +5,7 @@
 //! store key stay on this side; secret field values cross only when the
 //! interface asks for one by name.
 
+mod cover;
 mod people;
 mod store;
 mod template;
@@ -20,7 +21,6 @@ use topdrawer_core::vault::Key;
 use topdrawer_core::{Entropy, Field, Item, ItemId, Replica, ReplicaId, SpaceId, Value};
 
 /// Items due within this many days are listed as coming up.
-const COMING_UP_DAYS: i64 = 60;
 const MIN_PASSPHRASE: usize = 8;
 /// The store locks itself when nothing has been asked of it for this long.
 /// The interface has its own timers; this one holds even if the interface
@@ -174,6 +174,7 @@ impl<E: Entropy> Shell<E> {
         let today = args.get("today").and_then(Json::as_str).and_then(day_number);
         match command {
             "overview" => Ok(open.overview(today)),
+            "reminders" => Ok(open.reminders(today)),
             "space" => {
                 let space = open.space(args)?;
                 Ok(space_view(space, open.name(space.space()), today))
@@ -202,6 +203,47 @@ impl<E: Entropy> Shell<E> {
                 open.persist(store, entropy, id_of(args, "space")?)?;
                 Ok(json!(id.to_string()))
             }
+            "renew_item" => {
+                let day = args.get("today").and_then(Json::as_str).filter(|d| day_number(d).is_some());
+                let day = day.ok_or("Missing or malformed \"today\".")?.to_string();
+                let space = open.space_mut(args)?;
+                let (id, item) = live_item(space, args)?;
+                let was_closed = cover::is_closed(item);
+                // The marker goes first: what the fields held before it is
+                // the term that has just ended.
+                space.set_field(id, cover::RENEWED, Value::Date(day), now);
+                if was_closed {
+                    space.del_field(id, cover::CLOSED, now);
+                    space.del_field(id, cover::CLOSED_WHY, now);
+                }
+                space.save_item(args, now, entropy)?;
+                open.persist(store, entropy, id_of(args, "space")?)?;
+                Ok(Json::Null)
+            }
+            "close_item" => {
+                let day = args.get("today").and_then(Json::as_str).filter(|d| day_number(d).is_some());
+                let day = day.ok_or("Missing or malformed \"today\".")?.to_string();
+                let why = match args.get("why").and_then(Json::as_str) {
+                    Some("replaced") => "replaced",
+                    _ => "stopped",
+                };
+                let space = open.space_mut(args)?;
+                let (id, _) = live_item(space, args)?;
+                space.set_field(id, cover::CLOSED, Value::Date(day), now);
+                space.set_field(id, cover::CLOSED_WHY, Value::Text(why.into()), now);
+                open.persist(store, entropy, id_of(args, "space")?)?;
+                Ok(Json::Null)
+            }
+            "reopen_item" => {
+                let space = open.space_mut(args)?;
+                let (id, item) = live_item(space, args)?;
+                if cover::is_closed(item) {
+                    space.del_field(id, cover::CLOSED, now);
+                    space.del_field(id, cover::CLOSED_WHY, now);
+                    open.persist(store, entropy, id_of(args, "space")?)?;
+                }
+                Ok(Json::Null)
+            }
             "delete_item" => {
                 let space = open.space_mut(args)?;
                 let (id, _) = live_item(space, args)?;
@@ -222,7 +264,8 @@ impl<E: Entropy> Shell<E> {
                 if let Some(t) = item.item_type() {
                     target.set_type(new_id, t, now);
                 }
-                for (name, field) in item.fields() {
+                // A sign-in is pointed at only within a space (SPEC.md §14.4).
+                for (name, field) in item.fields().filter(|(name, _)| *name != cover::ACCOUNT) {
                     if let Some(value) = field.value() {
                         target.set_field(new_id, name, value.clone(), now);
                     }
@@ -287,7 +330,7 @@ impl Open {
             spaces.push(json!({
                 "id": entry.id.to_string(),
                 "name": entry.name,
-                "items": replica.state().items().count(),
+                "items": replica.state().items().filter(|(_, item)| !cover::is_closed(item)).count(),
                 "devices": members,
                 "people": people.len(),
                 // False once this device has learned it was removed.
@@ -295,7 +338,7 @@ impl Open {
                 "to_send": people::to_send(replica),
             }));
             for (id, item) in replica.state().items() {
-                if let Some(due) = due(item, today).filter(|d| d.days <= COMING_UP_DAYS) {
+                if let Some(due) = due(item, today).filter(|d| d.level != "none") {
                     coming.push((due.days, title(item), json!({
                         "space": entry.id.to_string(),
                         "space_name": entry.name,
@@ -316,6 +359,32 @@ impl Open {
             "templates": TEMPLATES,
             "joining": people::join_view(self),
         })
+    }
+}
+
+impl Open {
+    /// What a phone should be told to say, and when, with the app shut
+    /// (SPEC.md §14.6). Titles and dates only: never a field's value.
+    fn reminders(&self, today: Option<i64>) -> Json {
+        let mut all = Vec::new();
+        for entry in &self.profile.spaces {
+            let Some(replica) = self.spaces.get(&entry.id) else { continue };
+            for (id, item) in replica.state().items() {
+                let Some(due) = due(item, today) else { continue };
+                for (before, from_now) in cover::notices(due.days, cover::remind_days(item)) {
+                    all.push((from_now, json!({
+                        "key": format!("{id}:{before}"),
+                        "title": title(item),
+                        "field": due.field,
+                        "before": before,
+                        "from_now": from_now,
+                    })));
+                }
+            }
+        }
+        // The soonest first; a phone keeps only so many.
+        all.sort_by_key(|n| n.0);
+        json!(all.into_iter().take(60).map(|n| n.1).collect::<Vec<_>>())
     }
 }
 
@@ -470,21 +539,30 @@ struct Due<'a> {
     field: &'a str,
     date: String,
     days: i64,
+    /// `none` until reminding starts, then `quiet`, `soon`, `late`.
+    level: &'static str,
 }
 
 impl Due<'_> {
     fn json(&self) -> Json {
-        json!({ "field": self.field, "date": self.date, "days": self.days })
+        json!({ "field": self.field, "date": self.date, "days": self.days, "level": self.level })
     }
 }
 
-/// The soonest of an item's countdown dates.
+/// The soonest of an item's countdown dates. A closed item has none.
 fn due(item: &Item, today: Option<i64>) -> Option<Due<'_>> {
     let today = today?;
+    if cover::is_closed(item) {
+        return None;
+    }
+    let remind = cover::remind_days(item);
     item.fields()
         .filter(|(name, _)| DUE_FIELDS.contains(name))
         .filter_map(|(name, f)| match f.value()? {
-            Value::Date(d) => Some(Due { field: name, date: d.clone(), days: day_number(d)? - today }),
+            Value::Date(d) => {
+                let days = day_number(d)? - today;
+                Some(Due { field: name, date: d.clone(), days, level: cover::level(days, remind) })
+            }
             _ => None,
         })
         .min_by_key(|d| d.days)
@@ -501,12 +579,13 @@ fn who(space: &Replica, replica: ReplicaId) -> Json {
 }
 
 fn space_view(space: &Replica, name: &str, today: Option<i64>) -> Json {
-    let mut items: Vec<(String, Json)> = space
+    let mut items: Vec<(String, bool, Json)> = space
         .state()
         .items()
         .map(|(id, item)| {
             let title = title(item);
             let view = json!({
+                "closed": cover::closed(item),
                 "id": id.to_string(),
                 "type": item.item_type(),
                 "title": title,
@@ -514,14 +593,17 @@ fn space_view(space: &Replica, name: &str, today: Option<i64>) -> Json {
                 "due": due(item, today).map(|d| d.json()),
                 "conflict": item.fields().any(|(_, f)| !f.conflicts().is_empty()),
             });
-            (title.to_lowercase(), view)
+            (title.to_lowercase(), cover::is_closed(item), view)
         })
         .collect();
     items.sort_by(|a, b| a.0.cmp(&b.0));
+    let (old, items): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| i.1);
     json!({
         "id": space.space().to_string(),
         "name": name,
-        "items": items.into_iter().map(|i| i.1).collect::<Vec<_>>(),
+        "items": items.into_iter().map(|i| i.2).collect::<Vec<_>>(),
+        // Closed: no longer needed, or replaced by another item.
+        "old": old.into_iter().map(|i| i.2).collect::<Vec<_>>(),
     })
 }
 
@@ -534,6 +616,7 @@ fn item_view(space: &Replica, id: ItemId, item: &Item, today: Option<i64>) -> Js
 
     let fields: Vec<Json> = fields
         .into_iter()
+        .filter(|(name, _)| !cover::HIDDEN.contains(name))
         .filter_map(|(name, field)| {
             let value = field.value()?;
             let winner = field.winner()?;
@@ -563,6 +646,13 @@ fn item_view(space: &Replica, id: ItemId, item: &Item, today: Option<i64>) -> Js
         "type": item.item_type(),
         "title": title(item),
         "fields": fields,
+        "due": due(item, today).map(|d| d.json()),
+        "closing": known.map_or("", |t| t.closing),
+        "remind": cover::remind_days(item),
+        "closed": cover::closed(item),
+        "previous": cover::previous(item),
+        "account": cover::account(space, item),
+        "used_by": cover::used_by(space, id),
     })
 }
 

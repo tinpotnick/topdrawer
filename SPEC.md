@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.13 (2026-12-11). Everything here is open to change.
+Status: draft 0.14 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1034,7 +1034,7 @@ Noted while writing this, deliberately not changed yet:
 - The device glyph is always a phone.
 - Change counts are protocol changes, not items (§10).
 
-## 14. Keeping things covered (agreed 2026-12-11, not built)
+## 14. Keeping things covered (agreed 2026-12-11; built, see §14.7)
 
 One driver for the app is not forgetting to renew something that matters,
 such as the house insurance. This section is the design for that. It is the
@@ -1148,15 +1148,61 @@ answers, **keep**, **change** or **stop**, and the wording for each type is
 chosen from those. Renewing a policy and keeping a subscription are the same
 act.
 
-### 14.6 Open
+### 14.6 Reminders
 
-- **Reminders when the app is shut.** As built, the app reminds only when it
-  is opened, which is a few times a month; that is not enough to rely on.
-  Proposed: notifications scheduled on the phone itself (no network needed,
-  never showing a secret, §4.1), with "add to calendar" as a later extra.
-  Not yet agreed.
-- **Cover that was never recorded.** The closing rule cannot notice a new car
-  with no policy. Proposed: a short "Worth having" list of common items, each
-  added with a tap or dismissed with "Not for us". Not yet agreed.
-- How long before a date the first card appears, per type (30 days suits a
-  policy; a passport wants months).
+- **How early.** Each item with a date has a "Start reminding" choice: a
+  week, two weeks, one, two, three or six months before. One person wants two
+  months to shop around; another is content with a week. When not set it is a
+  month for a policy, three months for an identity document and two weeks
+  for a subscription. The first card appears then; amber is from 14 days
+  before, or from the start when the notice is shorter than that.
+- **With the app shut.** The phone itself is asked to speak up: when
+  reminding starts, a fortnight before, on the day, and a week after if
+  nothing was done. These are alarms kept by the phone, so no network is
+  involved. A notification gives the item's title and "Renews in 30 days",
+  never one of its details.
+- A computer reminds only while the app is open.
+
+Decided against for now (2026-12-11): a "Worth having" list of common items
+to catch cover that was never recorded. It can be reconsidered; the closing
+rule cannot notice a new car with no policy.
+
+### 14.7 As built
+
+Everything above is built, in the shell (`shell/src/cover.rs`) and the app.
+It uses ordinary fields with reserved names, so nothing in the core, the
+file format or the merge rules changed, and an older version of the app
+loses nothing:
+
+- `remind` (whole number of days), `closed` (a date) with `closed_why`
+  (`stopped` or `replaced`), `renewed` (a date, written at each renewal) and
+  `account` (the login's item id, as text; not a new field kind after all).
+- "Previous years" is derived, not stored: for each write of `renewed`, the
+  values the term fields held just before it. The term fields are provider,
+  policy number, start, renewal, premium and contact number on a policy;
+  number, issued and expires on an identity document; cost and date on a
+  subscription.
+- Keeping a subscription moves only its date, by a year by default, whether
+  it is paid monthly or yearly.
+
+Known gaps:
+
+- Cost is still free text, so a space cannot yet total its subscriptions.
+- "I have already added the new one" closes the old item but does not record
+  which item replaced it.
+- The question on adding ("Is this replacing one of these?") lists what is
+  within its own reminder period or overdue, not a fixed 60 days.
+- **What the phone holds outside the sealed store.** To speak while the store
+  is locked, and to set its alarms again after a restart, the phone keeps the
+  pending reminders (item titles and dates) in the app's private settings,
+  unencrypted. Details and secrets are never among them. Someone who could
+  read the app's private files on an unlocked, rooted phone could see that a
+  car insurance policy renews in January.
+- Android asks for permission to show notifications the first time there is
+  something to remind about, straight after unlocking and with no
+  explanation from the app. It should be asked at a moment that explains it.
+- Checked on the Android emulator: alarms are set from real items, and a
+  notification is shown with the app's process gone. Not checked: after a
+  restart of the phone, on a real phone, or what a phone maker's battery
+  saver does to the alarms.
+- The system bars on Android are still the old cream, not the space's colour.

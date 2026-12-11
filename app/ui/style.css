@@ -350,3 +350,25 @@ label.row:has(input:checked) { box-shadow: inset 0 0 0 2px var(--accent); }
 form.edit { flex: 1; margin-top: 16px; }
 .steps + h1 { margin-bottom: 16px; }
 .section.btn, .empty.section { margin-top: 16px; }
+
+/* ---- keeping things covered ---- */
+
+.big.soon { color: var(--amber); }
+.big.quiet, .big.none { color: var(--accent); }
+.nudge.still.soon { background: var(--amber-wash); }
+.nudge.still.late { background: var(--red-wash); }
+.answer { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.answer p { margin: 0 4px 2px; }
+.pair { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 10px 4px 0; }
+.pair .link { min-height: 44px; }
+.link.plain { color: var(--soft); font-weight: 600; }
+.link.old { margin-top: 18px; color: var(--soft); }
+.vals.flat { margin-top: 0; }
+.sheet .vals { background: var(--tone); }
+.past { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
+.past span:first-child { flex: none; font-size: 0.875rem; color: var(--soft); }
+.past span:last-child { font-weight: 550; text-align: right; overflow-wrap: anywhere; min-width: 0; }
+.section .write { background: var(--card); }
+
+.value-row .meta .link { color: var(--soft); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--soft) 40
+.value-row .meta .link { color: var(--soft); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--soft) 40%, transparent); text-underline-offset: 3px; }

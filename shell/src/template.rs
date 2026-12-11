@@ -9,6 +9,11 @@ pub struct Template {
     pub label: &'static str,
     /// What the list shows under the title.
     pub summary: &'static str,
+    /// How a date on this type is dealt with when it comes due (SPEC.md
+    /// §14.2): `renew` (a policy), `keep` (a subscription) or nothing.
+    pub closing: &'static str,
+    /// Days before a date that reminding starts, unless the item says.
+    pub remind: i64,
     pub fields: &'static [TemplateField],
 }
 
@@ -20,28 +25,89 @@ pub struct TemplateField {
     pub kind: &'static str,
     /// Several lines of text.
     pub long: bool,
+    /// Part of this year's term: replaced when the item is renewed, and
+    /// kept under "Previous years" (SPEC.md §14.1).
+    pub term: bool,
+    /// When not empty, the only values offered, as (value, label).
+    pub choices: &'static [(&'static str, &'static str)],
 }
 
 const fn field(name: &'static str, label: &'static str, kind: &'static str) -> TemplateField {
-    TemplateField { name, label, kind, long: false }
+    TemplateField { name, label, kind, long: false, term: false, choices: &[] }
 }
 
-const NOTES: TemplateField = TemplateField { name: "notes", label: "Notes", kind: "text", long: true };
+const fn term(name: &'static str, label: &'static str, kind: &'static str) -> TemplateField {
+    TemplateField { name, label, kind, long: false, term: true, choices: &[] }
+}
+
+const fn long(name: &'static str, label: &'static str) -> TemplateField {
+    TemplateField { name, label, kind: "text", long: true, term: false, choices: &[] }
+}
+
+const NOTES: TemplateField = long("notes", "Notes");
+
+/// How long before a date reminding starts. One person wants two months to
+/// shop around; another is content with a week.
+const REMIND: TemplateField = TemplateField {
+    name: "remind",
+    label: "Start reminding",
+    kind: "int",
+    long: false,
+    term: false,
+    choices: &[
+        ("7", "A week before"),
+        ("14", "Two weeks before"),
+        ("30", "A month before"),
+        ("60", "Two months before"),
+        ("90", "Three months before"),
+        ("180", "Six months before"),
+    ],
+};
+
+const EVERY: TemplateField = TemplateField {
+    name: "every",
+    label: "Paid",
+    kind: "text",
+    long: false,
+    term: false,
+    choices: &[("month", "Every month"), ("year", "Every year")],
+};
+
+pub const DEFAULT_REMIND: i64 = 30;
 
 pub const TEMPLATES: &[Template] = &[
     Template {
         name: "policy",
         label: "Policy or renewal",
         summary: "provider",
+        closing: "renew",
+        remind: 30,
         fields: &[
             field("title", "Title", "text"),
-            field("provider", "Provider", "text"),
-            field("number", "Policy number", "text"),
+            term("provider", "Provider", "text"),
+            term("number", "Policy number", "text"),
             field("covers", "What it covers", "text"),
-            field("start", "Start date", "date"),
-            field("renewal", "Renewal date", "date"),
-            field("premium", "Premium", "text"),
-            field("phone", "Contact number", "text"),
+            term("start", "Start date", "date"),
+            term("renewal", "Renewal date", "date"),
+            term("premium", "Premium", "text"),
+            term("phone", "Contact number", "text"),
+            REMIND,
+            NOTES,
+        ],
+    },
+    Template {
+        name: "subscription",
+        label: "Subscription",
+        summary: "cost",
+        closing: "keep",
+        remind: 14,
+        fields: &[
+            field("title", "Title", "text"),
+            term("cost", "Cost", "text"),
+            EVERY,
+            term("renewal", "Next renewal or review", "date"),
+            long("cancel", "How to cancel"),
+            REMIND,
             NOTES,
         ],
     },
@@ -49,6 +115,8 @@ pub const TEMPLATES: &[Template] = &[
         name: "login",
         label: "Login",
         summary: "username",
+        closing: "",
+        remind: DEFAULT_REMIND,
         fields: &[
             field("title", "Title", "text"),
             field("url", "Web address", "url"),
@@ -61,12 +129,15 @@ pub const TEMPLATES: &[Template] = &[
         name: "identity",
         label: "Identity document",
         summary: "holder",
+        closing: "renew",
+        remind: 90,
         fields: &[
             field("title", "Title", "text"),
             field("holder", "Whose it is", "text"),
-            field("number", "Number", "text"),
-            field("issued", "Issued", "date"),
-            field("expires", "Expires", "date"),
+            term("number", "Number", "text"),
+            term("issued", "Issued", "date"),
+            term("expires", "Expires", "date"),
+            REMIND,
             NOTES,
         ],
     },
@@ -74,6 +145,8 @@ pub const TEMPLATES: &[Template] = &[
         name: "note",
         label: "Note",
         summary: "notes",
+        closing: "",
+        remind: DEFAULT_REMIND,
         fields: &[field("title", "Title", "text"), NOTES],
     },
 ];

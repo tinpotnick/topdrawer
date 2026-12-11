@@ -25,6 +25,7 @@ const app = document.getElementById('app');
 const layer = document.getElementById('layer');
 let overview = null;
 let deviceLock = false;
+let phoneReminders = false;
 
 // ---- small helpers ---------------------------------------------------------
 
@@ -66,6 +67,8 @@ const ICONS = {
   device: '<rect x="7" y="3" width="10" height="18" rx="2.500"/><path d="M11 18h2"/>',
   check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
   next: '<path d="M9 5l7 7-7 7"/>',
+  subscription: '<path d="M17 3.500l3 3-3 3"/><path d="M4 11.500v-1a4 4 0 014-4h12M7 20.500l-3-3 3-3"/><path d="M20 12.500v1a4 4 0 01-4 4H4"/>',
+  undo: '<path d="M8 5L4 9l4 4"/><path d="M4 9h10a6 6 0 010 12h-3"/>',
   edit: '<path d="M4 20l1-4.500L15.500 5a2.100 2.100 0 013 0l.500.500a2.100 2.100 0 010 3L8.500 19z"/><path d="M13.500 7l3.500 3.500"/>',
   search: '<circle cx="11" cy="11" r="6.500"/><path d="M20 20l-4.200-4.200"/>',
   move: '<path d="M4 12h15M13 6l6 6-6 6"/>',
@@ -127,7 +130,8 @@ function dueShort(days) {
 
 function dueTag(due, short = false) {
   if (!due) return null;
-  const urgency = due.days < 0 ? 'late' : due.days <= 14 ? 'soon' : '';
+  const urgency = due.level ? (due.level === 'late' || due.level === 'soon' ? due.level : '')
+    : due.days < 0 ? 'late' : due.days <= 14 ? 'soon' : '';
   return h(`span.tag${urgency ? '.' + urgency : ''}`, null, short ? dueShort(due.days) : dueText(due));
 }
 
@@ -316,7 +320,7 @@ function drawFlow(top, ...parts) {
 //
 // Each screen is a history entry, so the system back button and gesture work.
 
-const screens = { home: showHome, item: showItem, edit: showEdit, members: showMembers, admit: showAdmit, join: showJoin };
+const screens = { home: showHome, item: showItem, edit: showEdit, renew: showRenew, members: showMembers, admit: showAdmit, join: showJoin };
 
 function go(screen, params = {}, replace = false) {
   const state = { screen, ...params };
@@ -332,6 +336,7 @@ async function render() {
   try {
     overview = await call('overview', { today: today() });
     setHue(state.space || (state.screen === 'home' ? currentSpace().id : null));
+    setReminders();
     await screens[state.screen](state);
   } catch (err) {
     if (String(err).includes('locked')) return start();
@@ -342,6 +347,35 @@ async function render() {
 }
 
 window.addEventListener('popstate', () => { if (overview) { motion = 'back'; render(); } });
+
+// ---- reminders with the app shut --------------------------------------------
+
+const REMIND_AT_HOUR = 9;
+let remindersSet = '';
+
+/// Tell the phone what to say, and on which mornings. Titles and dates only.
+async function setReminders() {
+  if (!phoneReminders) return;
+  try {
+    const list = await call('reminders', { today: today() });
+    const morning = new Date();
+    morning.setHours(REMIND_AT_HOUR, 0, 0, 0);
+    const items = list.map((n) => {
+      // A steady number for each, so setting it again replaces it.
+      let id = 0;
+      for (const c of n.key) id = (id * 31 + c.charCodeAt(0)) | 0;
+      const at = new Date(morning);
+      at.setDate(at.getDate() + n.from_now);
+      return { id: Math.abs(id), at: at.getTime(), title: n.title, body: dueText({ field: n.field, days: n.before }) };
+    });
+    const text = JSON.stringify(items);
+    if (text === remindersSet) return;
+    await platform('set_reminders', { items: text });
+    remindersSet = text;
+  } catch {
+    // Reminders are a help, never a reason to stop the screen being drawn.
+  }
+}
 
 // ---- first run and lock ----------------------------------------------------
 
@@ -489,7 +523,7 @@ async function showHome() {
     h('h2', null, 'Coming up'),
     h('div.cards', null, overview.coming_up.map((c) => h('button.due-card', {
       onclick: () => { localStorage.setItem('space', c.space); go('item', { space: c.space, item: c.id }); },
-    }, h(`span.big${c.due.days < 0 ? '.late' : ''}`, null, dueShort(c.due.days)),
+    }, h(`span.big.${c.due.level}`, null, dueShort(c.due.days)),
       h('span.title', null, c.title),
       h('span.sub', null, `${showDate(c.due.date)} · ${c.space_name}`)))));
 
@@ -504,7 +538,7 @@ async function showHome() {
       onclick: () => go('item', { space: space.id, item: it.id }),
     }, glyph(it.type),
       h('span.text', null, h('div.title', null, it.title), it.summary && h('div.sub', null, it.summary)),
-      it.conflict ? h('span.tag.clash', null, 'Check') : dueTag(it.due, true),
+      it.conflict ? h('span.tag.clash', null, 'Check') : it.due && it.due.level !== 'none' && dueTag(it.due, true),
       h('span.chev', null, icon('next', 20)))));
     if (shown.length === 0) rows.append(h('div.empty', null, 'Nothing matches.'));
   };
@@ -528,8 +562,20 @@ async function showHome() {
     sync,
     coming,
     h('section.section', null, body),
+    list.old.length > 0 && h('button.link.center.old', { onclick: () => oldSheet(space, list.old) }, `Old (${list.old.length})`),
     h('button.fab', { 'aria-label': `Add to ${space.name}`, title: 'Add', onclick: () => pickType(space) }, icon('plus', 28)));
   app.classList.add('has-fab');
+}
+
+/// Things that were closed: no longer needed, or replaced.
+function oldSheet(space, old) {
+  sheet('Old',
+    h('p.soft.small', null, `No longer needed, or replaced. They stay here in case you want them again.`),
+    h('div.card', null, old.map((it) => h('button.row', { onclick: () => go('item', { space: space.id, item: it.id }) }, glyph(it.type),
+      h('span.text', null, h('div.title', null, it.title),
+        h('div.sub', null, `Closed ${showDate(it.closed.date)}`)),
+      h('span.chev', null, icon('next', 20))))),
+    h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
 }
 
 function nameSheet(title, value, action, onSave) {
@@ -789,10 +835,21 @@ async function showJoin() {
 }
 
 function pickType(space) {
+  const choose = (t) => {
+    const due = t.closing ? overview.coming_up.filter((c) => c.space === space.id) : [];
+    if (due.length === 0) return go('edit', { space: space.id, type: t.name });
+    sheet('Is this replacing one of these?',
+      h('p.soft.small', null, 'If so, it is renewed in place and last time’s details are kept with it.'),
+      h('div.card', null,
+        due.map((c) => h('button.row', { onclick: () => go('renew', { space: space.id, item: c.id, fresh: true }) }, glyph(c.type),
+          h('span.text', null, h('div.title', null, c.title), h('div.sub', null, dueText(c.due))))),
+        h('button.row', { onclick: () => go('edit', { space: space.id, type: t.name }) }, glyph('plus'),
+          h('span.text', null, h('div.title', null, 'No, it is new')))),
+      h('button.btn.wide.quiet', { onclick: closeSheet }, 'Cancel'));
+  };
   sheet(`Add to ${space.name}`,
-    h('div.card', null, overview.templates.map((t) => h('button.row', {
-      onclick: () => go('edit', { space: space.id, type: t.name }),
-    }, glyph(t.name), h('span.text', null, h('div.title', null, t.label))))),
+    h('div.card', null, overview.templates.map((t) => h('button.row', { onclick: () => choose(t) },
+      glyph(t.name), h('span.text', null, h('div.title', null, t.label))))),
     h('button.btn.wide.quiet', { onclick: closeSheet }, 'Cancel'));
 }
 
@@ -811,9 +868,9 @@ async function showItem({ space, item: id }) {
 
   // The first date that counts down is shown large, above the rest.
   const dated = item.fields.find((f) => f.days !== null && f.days !== undefined);
-  const rows = item.fields.filter((f) => f.name !== 'title').map((f) => {
+  const rows = item.fields.filter((f) => f.name !== 'title' && f.name !== 'remind').map((f) => {
     const value = h(`div.value${f.kind === 'secret' ? '.secret' : ''}`, null,
-      f.kind === 'secret' ? '••••••••••' : f.kind === 'date' ? showDate(f.value) : f.value);
+      f.kind === 'secret' ? '••••••••••' : shownValue(item.type, f));
     const reveal = () => call('reveal', { space, item: id, field: f.name });
     let shown = false;
     const eye = f.kind === 'secret' && h('button.icon-btn', { 'aria-label': `Show ${f.label}`, onclick: async () => {
@@ -823,7 +880,6 @@ async function showItem({ space, item: id }) {
       eye.setAttribute('aria-label', `${shown ? 'Hide' : 'Show'} ${f.label}`);
     } }, icon('eye', 20));
     const meta = [];
-    if (f.days !== null && f !== dated) meta.push(dueTag({ field: f.name, days: f.days }));
     if (f.conflicts > 0) meta.push(h('span.tag.clash', null, 'Edited on two devices'));
     if (f.edits > 1 || f.conflicts > 0) {
       meta.push(h('button.link', { onclick: () => showHistory(space, id, f) },
@@ -838,16 +894,88 @@ async function showItem({ space, item: id }) {
   });
 
   const others = overview.spaces.filter((s) => s.id !== space);
+  const at = { space, item: id };
   const remove = () => confirmSheet(`Delete “${item.title}”?`,
     'It goes from every device in this space the next time they sync.', 'Delete',
-    async () => { await call('delete_item', { space, item: id }); toast('Deleted'); history.back(); });
+    async () => { await call('delete_item', at); toast('Deleted'); history.back(); });
+  const close = (why) => async () => {
+    await call('close_item', { ...at, today: today(), why });
+    closeSheet();
+    toast('Moved to Old');
+    history.back();
+  };
+  const stop = () => confirmSheet(`No longer need “${item.title}”?`,
+    'It stops reminding you and moves to Old, where you can find it again.', 'No longer needed', close('stopped'));
+  const keep = item.closing === 'keep';
+
+  // Cancelling a subscription: how, with the sign-in to hand, then say it is done.
+  const cancel = () => {
+    const how = item.fields.find((f) => f.name === 'cancel');
+    sheet(`Cancel ${item.title}`,
+      how ? h('p', null, how.value) : h('p.soft', null, 'Nothing is written here about how to cancel it. The provider’s website or app usually has it under the account.'),
+      item.account && accountCard(space, item.account),
+      h('button.btn.primary.wide', { onclick: close('stopped') }, icon('check', 20), 'I have cancelled it'),
+      h('button.btn.wide.quiet', { onclick: closeSheet }, 'Not yet'));
+  };
+
+  // "I have already added the new one": pick it, and this one closes.
+  const replaced = async () => {
+    const list = await call('space', { space, today: today() });
+    const rest = list.items.filter((it) => it.id !== id);
+    sheet('Which one replaced it?',
+      rest.length === 0 && h('p.soft', null, 'There is nothing else in this space yet.'),
+      h('div.card', null, rest.map((it) => h('button.row', { onclick: close('replaced') }, glyph(it.type),
+        h('span.text', null, h('div.title', null, it.title), it.summary && h('div.sub', null, it.summary))))),
+      h('button.btn.wide.quiet', { onclick: closeSheet }, 'Cancel'));
+  };
+
   const menu = () => sheet(item.title,
     h('div.card', null,
+      !item.closed && dated && h('button.row', { onclick: () => go('renew', at) }, glyph(keep ? 'check' : 'subscription'),
+        h('span.text', null, h('div.title', null, keep ? 'Keep, and ask again later' : item.closing === 'renew' ? 'Renew' : 'Done, set the next date'))),
+      !item.closed && h('button.row', { onclick: keep ? cancel : stop }, glyph('undo'),
+        h('span.text', null, h('div.title', null, keep ? 'Cancel it' : 'No longer needed'))),
       others.length > 0 && h('button.row', { onclick: () => moveSheet(space, item, others) }, glyph('move'),
         h('span.text', null, h('div.title', null, 'Move to another space'))),
       h('button.row', { onclick: remove }, glyph('bin'),
         h('span.text', null, h('div.title', null, 'Delete')))),
     h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
+
+  // A date that has come due is not finished until someone says so.
+  const asking = item.due && item.due.level !== 'none';
+  const answer = asking && (keep
+    ? h('div.answer', null,
+        h('p', null, h('strong', null, 'Still want this?')),
+        h('div.actions', null,
+          h('button.btn', { onclick: cancel }, 'Cancel it'),
+          h('button.btn.primary', { onclick: () => go('renew', at) }, 'Keep')))
+    : h('div.answer', null,
+        h('button.btn.primary.wide', { onclick: () => go('renew', at) }, icon('check', 20), item.closing === 'renew' ? 'Renewed' : 'Done'),
+        item.closing === 'renew' && h('button.link.center', { onclick: replaced }, 'I have already added the new one'),
+        h('button.link.center', { onclick: stop }, 'No longer needed')));
+
+  const linkable = item.type === 'policy' || item.type === 'subscription';
+  const account = linkable && !item.closed && h('section.section', null,
+    h('h2', null, 'Online account'),
+    item.account
+      ? [accountCard(space, item.account),
+         h('div.pair', null,
+           h('button.link', { onclick: () => go('item', { space, item: item.account.id }) }, `Open ${item.account.title}`),
+           h('button.link.plain', { onclick: async () => { await call('save_item', { ...at, remove: ['account'] }); render(); } }, 'Take it off this'))]
+      : h('div.pair', null,
+          h('button.link', { onclick: () => addAccount(space, item) }, 'Add sign-in details'),
+          h('button.link', { onclick: () => pickAccount(space, item) }, 'Use one already here')));
+
+  const previous = item.previous.length > 0 && h('section.section', null,
+    h('h2', null, keep ? 'Before' : 'Previous years'),
+    h('div.card', null, item.previous.map((term) => h('div.write', null,
+      term.fields.map((f) => h('div.past', null, h('span', null, f.label), h('span', null, f.kind === 'date' ? showDate(f.value) : f.value)))))));
+
+  const usedBy = item.used_by.length > 0 && h('section.section', null,
+    h('h2', null, 'Used by'),
+    h('div.card', null, item.used_by.map((u) => h('button.row', { onclick: () => go('item', { space, item: u.id }) }, glyph('policy'),
+      h('span.text', null, h('div.title', null, u.title), u.closed && h('div.sub', null, 'In Old')),
+      h('span.chev', null, icon('next', 20))))));
 
   draw(
     h('header.hero', null,
@@ -857,11 +985,141 @@ async function showItem({ space, item: id }) {
         h('button.icon-btn', { 'aria-label': `More for ${item.title}`, onclick: menu }, icon('more'))),
       h('div.hero-item', null, glyph(item.type),
         h('div.grow', null, h('h1', null, item.title), h('p', null, `${typeLabel(item.type)} in ${spaceName(space)}`)))),
-    dated && h('div.nudge.still', null,
-      h(`span.big${dated.days < 0 ? '.late' : ''}`, null, dueShort(dated.days)),
+    item.closed && h('div.nudge.warn', null,
+      h('div.text', null, h('strong', null, item.closed.why === 'replaced' ? 'Replaced' : 'No longer needed'),
+        h('span', null, `Closed ${showDate(item.closed.date)}. It no longer reminds anyone.`)),
+      h('button.go.plain', { onclick: async () => { await call('reopen_item', at); toast('Back in use'); render(); } }, 'Reopen')),
+    dated && !item.closed && h(`div.nudge.still${asking ? '.' + item.due.level : ''}`, null,
+      h(`span.big${item.due ? '.' + item.due.level : ''}`, null, dueShort(dated.days)),
       h('div.text', null, h('strong', null, dated.label), h('span', null, showDate(dated.value)))),
+    answer,
     rows.length > 0 ? h('div.vals', null, rows) : h('div.empty.section', null, 'Nothing else recorded.'),
-    h('footer.dock', null, h('button.btn.primary', { onclick: () => go('edit', { space, item: id }) }, icon('edit', 20), 'Edit')));
+    account,
+    usedBy,
+    previous,
+    h('footer.dock', null, h('button.btn.primary', { onclick: () => go('edit', at) }, icon('edit', 20), 'Edit')));
+}
+
+/// What a field holds, in words: a date in the local style, a choice by its label.
+function shownValue(type, f) {
+  if (f.kind === 'date') return showDate(f.value);
+  const choices = overview.templates.find((t) => t.name === type)?.fields.find((x) => x.name === f.name)?.choices || [];
+  return choices.find(([value]) => value === f.value)?.[1] || f.value;
+}
+
+/// A sign-in shown where it is used: the name and password, to copy.
+function accountCard(space, account) {
+  const reveal = () => call('reveal', { space, item: account.id, field: 'password' });
+  const secret = h('div.value.secret', null, '••••••••••');
+  let shown = false;
+  const eye = h('button.icon-btn', { 'aria-label': 'Show password', onclick: async () => {
+    shown = !shown;
+    secret.textContent = shown ? await reveal() : '••••••••••';
+    eye.replaceChildren(icon(shown ? 'eyeOff' : 'eye', 20));
+    eye.setAttribute('aria-label', shown ? 'Hide password' : 'Show password');
+  } }, icon('eye', 20));
+  const line = (label, value, extra, onCopy) => h('div.value-row', null,
+    h('div.text', null, h('div.label', null, label), value), extra,
+    h('button.icon-btn', { 'aria-label': `Copy ${label.toLowerCase()}`, onclick: onCopy }, icon('copy', 20)));
+  return h('div.vals.flat', null,
+    account.url && line('Web address', h('div.value', null, account.url), null, () => copy(account.url)),
+    account.username && line('Sign-in name', h('div.value', null, account.username), null, () => copy(account.username)),
+    account.password && line('Password', secret, eye, async () => copy(await reveal(), true)),
+    !account.url && !account.username && !account.password && h('p.soft.small', null, `${account.title} has no sign-in details yet.`));
+}
+
+/// Sign-in details typed on a policy become a login of their own, so they
+/// outlive this year's policy and can serve more than one.
+function addAccount(space, item) {
+  const provider = item.fields.find((f) => f.name === 'provider')?.value;
+  const [titleField, title] = input('Who it is with', { value: provider || item.title });
+  const [urlField, url] = input('Web address', { type: 'url', autocapitalize: 'off', placeholder: 'Optional' });
+  const [userField, user] = input('Sign-in name', { autocapitalize: 'off', autocomplete: 'off' });
+  const [passField, pass] = input('Password', { type: 'password', autocomplete: 'off' });
+  const errorLine = h('p.error');
+  const form = h('form', null, titleField, urlField, userField, passField,
+    h('p.soft.small', null, 'This is kept as a login of its own, so it is still here if you change provider and come back.'),
+    errorLine,
+    h('div.actions', null,
+      h('button.btn', { type: 'button', onclick: closeSheet }, 'Cancel'),
+      h('button.btn.primary', { type: 'submit' }, 'Save')));
+  submit(form, errorLine, async () => {
+    if (!user.value.trim() && !pass.value) throw 'Enter a sign-in name or a password.';
+    const text = (name, control, kind = 'text') => ({ name, kind, value: control.value });
+    const login = await call('save_item', { space, type: 'login',
+      set: [text('title', title), text('url', url, 'url'), text('username', user), text('password', pass, 'secret')] });
+    await call('save_item', { space, item: item.id, set: [{ name: 'account', kind: 'text', value: login }] });
+    closeSheet();
+    render();
+  });
+  sheet('Online account', form);
+}
+
+async function pickAccount(space, item) {
+  const list = await call('space', { space, today: today() });
+  const logins = list.items.filter((it) => it.type === 'login');
+  sheet('Use which sign-in?',
+    logins.length === 0 && h('p.soft', null, 'There are no logins in this space yet.'),
+    h('div.card', null, logins.map((it) => h('button.row', { onclick: async () => {
+      await call('save_item', { space, item: item.id, set: [{ name: 'account', kind: 'text', value: it.id }] });
+      closeSheet();
+      render();
+    } }, glyph('login'), h('span.text', null, h('div.title', null, it.title), it.summary && h('div.sub', null, it.summary))))),
+    h('button.btn.wide.quiet', { onclick: closeSheet }, 'Cancel'));
+}
+
+// ---- renewing --------------------------------------------------------------
+
+function addYears(iso, years) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const date = new Date(y + years, m - 1, d);
+  if (date.getMonth() !== m - 1) date.setDate(0); // 29 February
+  const two = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+}
+
+/// The item stays; this year's details replace last year's, which are kept
+/// with it (SPEC.md §14.1).
+async function showRenew({ space, item: id }) {
+  const item = await call('item', { space, item: id, today: today() });
+  const template = overview.templates.find((t) => t.name === item.type);
+  const keep = item.closing === 'keep';
+  const dated = item.fields.find((f) => f.days !== null && f.days !== undefined);
+  const had = (name) => item.fields.find((f) => f.name === name);
+
+  // Keeping a subscription only moves the date; renewing offers the whole term.
+  let rows = (template?.fields || []).filter((f) => f.term && (!keep || f.name === dated?.name));
+  if (rows.length === 0 && dated) rows = [{ name: dated.name, label: dated.label, kind: 'date' }];
+  const controls = rows.map((f) => {
+    const old = had(f.name)?.value ?? '';
+    // Dates move on a year; a start date picks up where the last term ended.
+    const value = f.kind !== 'date' ? old
+      : f.name === 'start' || f.name === 'issued' ? (dated?.value || old)
+      : old ? addYears(old, 1) : '';
+    const control = h('input', { type: f.kind === 'date' ? 'date' : 'text', value, 'aria-label': f.label });
+    return { ...f, control, field: h('div.field', null, h('div.field-head', null, h('span', null, keep ? 'Ask again on' : f.label)), control) };
+  });
+
+  const errorLine = h('p.error');
+  const form = h('form.edit', null, controls.map((c) => c.field), errorLine,
+    h('footer.dock', null, h('button.btn.primary', { type: 'submit' }, icon('check', 20), keep ? 'Keep' : 'Save')));
+  submit(form, errorLine, async () => {
+    const set = controls.map((c) => ({ name: c.name, kind: c.kind, value: c.control.value }));
+    const next = controls.find((c) => c.name === dated?.name);
+    if (next && !next.control.value) throw 'Enter the next date, so it can remind you again.';
+    await call('renew_item', { space, item: id, today: today(), set });
+    toast(keep ? 'Kept' : 'Renewed');
+    // From the question asked on adding there is no item screen to go back to.
+    if (history.state.fresh) go('item', { space, item: id }, true);
+    else history.back();
+  });
+
+  draw(
+    h('header.bar', null, h('button.link', { onclick: () => history.back() }, 'Cancel')),
+    h('h1', null, keep ? `Keep ${item.title}` : item.closing === 'renew' ? `Renew ${item.title}` : item.title),
+    h('p.lead', null, keep ? 'It goes quiet until the date you choose.'
+      : 'Change whatever is different this time. The details as they were are kept with it.'),
+    form);
 }
 
 function moveSheet(space, item, others) {
@@ -923,6 +1181,14 @@ async function showEdit({ space, item: id, type }) {
   const fields = h('div', { style: 'display:contents' });
   const addRow = (row) => {
     const keptSecret = row.kind === 'secret' && row.current;
+    if (row.choices?.length) {
+      const now = row.current?.value ?? (row.name === 'remind' ? String(template.remind) : '');
+      row.control = h('select', { 'aria-label': row.label },
+        row.name !== 'remind' && h('option', { value: '' }, 'Not set'),
+        row.choices.map(([value, text]) => h('option', { value, selected: value === String(now) }, text)));
+      fields.append(h('div.field', null, h('div.field-head', null, h('span', null, row.label)), row.control));
+      return;
+    }
     row.control = h(row.long ? 'textarea' : 'input', {
       type: row.long ? null : INPUT_TYPE[row.kind],
       value: keptSecret ? '' : row.current?.value ?? '',
@@ -1002,7 +1268,9 @@ async function showEdit({ space, item: id, type }) {
 
 (async () => {
   try {
-    deviceLock = tauri ? (await platform('platform')).device_lock : false;
+    const has = tauri ? await platform('platform') : {};
+    deviceLock = !!has.device_lock;
+    phoneReminders = !!has.reminders;
   } catch {
     deviceLock = false;
   }

@@ -37,6 +37,18 @@ mod device {
 
     pub struct Keystore(pub tauri::plugin::PluginHandle<tauri::Wry>);
     pub struct Files(pub tauri::plugin::PluginHandle<tauri::Wry>);
+    pub struct Reminders(pub tauri::plugin::PluginHandle<tauri::Wry>);
+
+    /// Tell the phone what to say and when, with the app shut. `items` is a
+    /// JSON list of titles and times, never an item's details.
+    #[tauri::command(async)]
+    pub fn set_reminders(reminders: tauri::State<'_, Reminders>, items: String) -> Res {
+        reminders.0.run_mobile_plugin::<Json>("set", json!({ "items": items })).map_err(|e| match e {
+            tauri::plugin::mobile::PluginInvokeError::InvokeRejected(r) => r.message.unwrap_or_else(|| "The reminders could not be set.".into()),
+            other => other.to_string(),
+        })?;
+        Ok(json!({}))
+    }
 
     /// Hand a sealed file to the share sheet.
     #[tauri::command(async)]
@@ -62,7 +74,7 @@ mod device {
     #[tauri::command(async)]
     pub fn platform(keystore: tauri::State<'_, Keystore>) -> Res {
         let available = plugin(&keystore, "available", json!({})).is_ok_and(|r| r["available"] == true);
-        Ok(json!({ "device_lock": available, "share": true }))
+        Ok(json!({ "device_lock": available, "share": true, "reminders": true }))
     }
 
     #[tauri::command(async)]
@@ -90,7 +102,13 @@ mod device {
     /// No keystore here yet: the store is unlocked with a passphrase.
     #[tauri::command]
     pub fn platform() -> Res {
-        Ok(json!({ "device_lock": false, "share": false }))
+        Ok(json!({ "device_lock": false, "share": false, "reminders": false }))
+    }
+
+    /// A computer reminds only while the app is open.
+    #[tauri::command]
+    pub fn set_reminders(_items: String) -> Res {
+        Ok(json!({}))
     }
 
     /// Put a sealed file in the Downloads folder, for the person to send on.
@@ -161,6 +179,18 @@ pub fn run() {
                 })
                 .build(),
         )
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("reminders")
+                .setup(|_app, _api| {
+                    #[cfg(target_os = "android")]
+                    {
+                        let handle = _api.register_android_plugin("dev.topdrawer.app", "RemindersPlugin")?;
+                        _app.manage(device::Reminders(handle));
+                    }
+                    Ok(())
+                })
+                .build(),
+        )
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             // Development builds can be pointed at a scratch directory.
@@ -174,7 +204,8 @@ pub fn run() {
             device::platform,
             device::device_setup,
             device::device_unlock,
-            device::save_file
+            device::save_file,
+            device::set_reminders
         ])
         .run(tauri::generate_context!())
         .expect("error while running Top Drawer");

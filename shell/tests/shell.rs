@@ -457,3 +457,152 @@ fn members_and_removing_a_device() {
     let file = phone.call("send", &json!({ "space": space }), NOW).unwrap();
     assert!(laptop.call("open_file", &json!({ "data": file["data"] }), NOW).unwrap_err().contains("removed"));
 }
+
+fn coming(shell: &mut Shell<OsEntropy>, today: &str) -> Vec<String> {
+    let overview = shell.call("overview", &json!({ "today": today }), NOW).unwrap();
+    overview["coming_up"].as_array().unwrap().iter().map(|c| format!("{} {}", c["title"].as_str().unwrap(), c["due"]["level"].as_str().unwrap())).collect()
+}
+
+#[test]
+fn reminders_start_when_the_item_says() {
+    let dir = Dir::new("remind");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    // A policy starts reminding a month before unless told otherwise.
+    add(&mut shell, &space, "policy", &[("title", "text", "House"), ("renewal", "date", "2027-01-20")]);
+    add(&mut shell, &space, "policy", &[("title", "text", "Car"), ("renewal", "date", "2027-01-20"), ("remind", "int", "60")]);
+    add(&mut shell, &space, "policy", &[("title", "text", "Pet"), ("renewal", "date", "2027-01-20"), ("remind", "int", "7")]);
+
+    assert_eq!(coming(&mut shell, "2026-12-09"), ["Car quiet"]);
+    assert_eq!(coming(&mut shell, "2026-12-25"), ["Car quiet", "House quiet"]);
+    assert_eq!(coming(&mut shell, "2027-01-08"), ["Car soon", "House soon"]);
+    // A week's notice is amber from the start: there is no quiet stage left.
+    assert_eq!(coming(&mut shell, "2027-01-14"), ["Car soon", "House soon", "Pet soon"]);
+    assert_eq!(coming(&mut shell, "2027-01-21"), ["Car late", "House late", "Pet late"]);
+    // Overdue never goes away by itself.
+    assert_eq!(coming(&mut shell, "2028-06-01").len(), 3);
+}
+
+#[test]
+fn renewing_in_place_and_closing() {
+    let dir = Dir::new("renew");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    let car = add(&mut shell, &space, "policy", &[
+        ("title", "text", "Car insurance"), ("provider", "text", "Kestrel"), ("number", "text", "K-1"),
+        ("renewal", "date", "2026-12-20"), ("premium", "text", "£400"), ("covers", "text", "The Golf"),
+    ]);
+    let at = json!({ "space": space, "item": car, "today": TODAY });
+    let item = shell.call("item", &at, NOW).unwrap();
+    assert_eq!(item["closing"], "renew");
+    assert_eq!(item["due"]["level"], "soon");
+    assert_eq!(item["previous"], json!([]));
+
+    // Renewed with a different provider: same item, new term, old one kept.
+    let set = json!([
+        { "name": "provider", "kind": "text", "value": "Harbour" }, { "name": "number", "kind": "text", "value": "H-9" },
+        { "name": "renewal", "kind": "date", "value": "2027-12-20" }, { "name": "premium", "kind": "text", "value": "£350" },
+    ]);
+    shell.call("renew_item", &json!({ "space": space, "item": car, "today": TODAY, "set": set }), NOW + 1000).unwrap();
+    let item = shell.call("item", &at, NOW).unwrap();
+    assert_eq!(field(&item, "provider")["value"], "Harbour");
+    assert_eq!(field(&item, "covers")["value"], "The Golf");
+    assert_eq!(item["due"]["level"], "none");
+    assert!(field(&item, "renewed").is_null(), "the marker is not shown as a detail");
+    let old = &item["previous"][0]["fields"];
+    let was = |name: &str| old.as_array().unwrap().iter().find(|f| f["name"] == name).map(|f| f["value"].clone());
+    assert_eq!(was("provider"), Some(json!("Kestrel")));
+    assert_eq!(was("renewal"), Some(json!("2026-12-20")));
+    assert_eq!(was("premium"), Some(json!("£400")));
+    assert_eq!(was("covers"), None, "what it covers is not part of a term");
+    assert!(coming(&mut shell, TODAY).is_empty());
+
+    // A second renewal adds a second old term, newest first.
+    let set = json!([{ "name": "renewal", "kind": "date", "value": "2028-12-20" }]);
+    shell.call("renew_item", &json!({ "space": space, "item": car, "today": "2027-12-01", "set": set }), NOW + 2000).unwrap();
+    let item = shell.call("item", &at, NOW).unwrap();
+    assert_eq!(item["previous"].as_array().unwrap().len(), 2);
+    assert_eq!(item["previous"][0]["fields"].as_array().unwrap().iter().find(|f| f["name"] == "renewal").unwrap()["value"], "2027-12-20");
+
+    // Closing: out of the list and the reminders, kept under "old".
+    let tv = add(&mut shell, &space, "policy", &[("title", "text", "TV licence"), ("renewal", "date", "2026-12-01")]);
+    assert_eq!(coming(&mut shell, TODAY), ["TV licence late"]);
+    shell.call("close_item", &json!({ "space": space, "item": tv, "today": TODAY, "why": "stopped" }), NOW).unwrap();
+    assert!(coming(&mut shell, TODAY).is_empty());
+    let list = shell.call("space", &json!({ "space": space, "today": TODAY }), NOW).unwrap();
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    assert_eq!(list["old"][0]["title"], "TV licence");
+    assert_eq!(list["old"][0]["closed"], json!({ "date": TODAY, "why": "stopped" }));
+    let closed = shell.call("item", &json!({ "space": space, "item": tv, "today": TODAY }), NOW).unwrap();
+    assert!(closed["due"].is_null());
+
+    // It survives a lock, and can be reopened.
+    shell.call("lock", &json!({}), NOW).unwrap();
+    shell.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap();
+    shell.call("reopen_item", &json!({ "space": space, "item": tv }), NOW).unwrap();
+    assert_eq!(coming(&mut shell, TODAY), ["TV licence late"]);
+    // Renewing a closed item reopens it.
+    shell.call("close_item", &json!({ "space": space, "item": tv, "today": TODAY, "why": "replaced" }), NOW).unwrap();
+    let set = json!([{ "name": "renewal", "kind": "date", "value": "2027-12-01" }]);
+    shell.call("renew_item", &json!({ "space": space, "item": tv, "today": TODAY, "set": set }), NOW).unwrap();
+    let list = shell.call("space", &json!({ "space": space, "today": TODAY }), NOW).unwrap();
+    assert_eq!(list["old"], json!([]));
+}
+
+#[test]
+fn a_sign_in_is_its_own_item() {
+    let dir = Dir::new("account");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    let other = shell.call("new_space", &json!({ "name": "Home" }), NOW).unwrap().as_str().unwrap().to_string();
+    let login = add(&mut shell, &space, "login", &[("title", "text", "Kestrel"), ("username", "text", "bob@example.com"), ("password", "secret", "hunter2-hunter2")]);
+    let car = add(&mut shell, &space, "policy", &[("title", "text", "Car insurance"), ("account", "text", &login)]);
+    let house = add(&mut shell, &space, "policy", &[("title", "text", "House insurance"), ("account", "text", &login)]);
+
+    let item = shell.call("item", &json!({ "space": space, "item": car, "today": TODAY }), NOW).unwrap();
+    assert_eq!(item["account"]["title"], "Kestrel");
+    assert_eq!(item["account"]["username"], "bob@example.com");
+    assert_eq!(item["account"]["password"], true);
+    assert!(field(&item, "account").is_null(), "the pointer is not shown as a detail");
+    assert!(!item.to_string().contains("hunter2"));
+    let used = shell.call("item", &json!({ "space": space, "item": login, "today": TODAY }), NOW).unwrap()["used_by"].clone();
+    assert_eq!(used.as_array().unwrap().len(), 2);
+
+    // Moved to another space, the policy no longer points at it.
+    let moved = shell.call("move_item", &json!({ "space": space, "item": car, "to": other }), NOW).unwrap();
+    let item = shell.call("item", &json!({ "space": other, "item": moved, "today": TODAY }), NOW).unwrap();
+    assert!(item["account"].is_null());
+
+    // The sign-in outlives a closed policy, and a deleted sign-in leaves the policy whole.
+    shell.call("close_item", &json!({ "space": space, "item": house, "today": TODAY }), NOW).unwrap();
+    let kept = shell.call("item", &json!({ "space": space, "item": login, "today": TODAY }), NOW).unwrap();
+    assert_eq!(kept["title"], "Kestrel");
+    shell.call("delete_item", &json!({ "space": space, "item": login }), NOW).unwrap();
+    let item = shell.call("item", &json!({ "space": space, "item": house, "today": TODAY }), NOW).unwrap();
+    assert!(item["account"].is_null());
+    assert_eq!(item["title"], "House insurance");
+}
+
+#[test]
+fn what_the_phone_is_told_to_say() {
+    let dir = Dir::new("notices");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    // Renews 42 days after TODAY, reminding from 30 days before.
+    let car = add(&mut shell, &space, "policy", &[("title", "text", "Car"), ("renewal", "date", "2027-01-20"), ("password", "secret", "hunter2-hunter2")]);
+    let said = shell.call("reminders", &json!({ "today": TODAY }), NOW).unwrap();
+    let when: Vec<(i64, i64)> = said.as_array().unwrap().iter().map(|n| (n["before"].as_i64().unwrap(), n["from_now"].as_i64().unwrap())).collect();
+    assert_eq!(when, [(30, 12), (14, 28), (0, 42), (-7, 49)]);
+    assert_eq!(said[0]["title"], "Car");
+    assert!(!said.to_string().contains("hunter2"));
+
+    // With a week's notice there is no fortnight warning; once closed, nothing.
+    shell.call("save_item", &json!({ "space": space, "item": car, "set": [{ "name": "remind", "kind": "int", "value": "7" }] }), NOW).unwrap();
+    let said = shell.call("reminders", &json!({ "today": TODAY }), NOW).unwrap();
+    assert_eq!(said.as_array().unwrap().iter().map(|n| n["before"].as_i64().unwrap()).collect::<Vec<_>>(), [7, 0, -7]);
+    // Overdue: only the week-after nudge is still to come.
+    let said = shell.call("reminders", &json!({ "today": "2027-01-22" }), NOW).unwrap();
+    assert_eq!(said.as_array().unwrap().len(), 1);
+    shell.call("close_item", &json!({ "space": space, "item": car, "today": TODAY }), NOW).unwrap();
+    assert_eq!(shell.call("reminders", &json!({ "today": TODAY }), NOW).unwrap(), json!([]));
+}
