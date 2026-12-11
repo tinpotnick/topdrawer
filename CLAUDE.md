@@ -12,3 +12,7 @@
 - Plain words throughout the app and the guide: space, person, device, file,
   code. No jargon, no exclamation marks.
 - The Android app must never gain the internet permission.
+- Two test suites, both to pass before a commit: `cargo test`, and
+  `npm run test:screens` in `app/` for the screens. A change to a screen
+  gets a screen test; a fault found in use gets the test that would have
+  caught it.

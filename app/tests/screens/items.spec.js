@@ -1,0 +1,83 @@
+// Adding things on a phone: a made-up password, a verification code, and
+// what subscriptions come to.
+import { test, expect, signIn, PHONE } from './helpers.js';
+
+test.use({ viewport: PHONE });
+
+const addOf = async (page, type) => {
+  await page.click('.fab');
+  await page.click(`.sheet .row:has-text("${type}")`);
+  await page.waitForSelector('form.edit');
+};
+
+test('a password is made, random or of words, and put in the box', async ({ page, device }) => {
+  await signIn(page, await device());
+  await addOf(page, 'Login');
+  await page.fill('form.edit [aria-label="Title"]', 'Shop');
+  await page.click('form.edit button:has-text("Make one")');
+  const made = page.locator('.sheet .made');
+  await expect(made).toHaveText(/^\S{20}$/);
+  const first = await made.textContent();
+  await page.click('.sheet button:has-text("Another")');
+  await expect(made).not.toHaveText(first);
+
+  await page.selectOption('.sheet select[aria-label="Kind"]', 'words');
+  await page.selectOption('.sheet select[aria-label="How many words"]', '5');
+  await expect(made).toHaveText(/^[A-Z][a-z]+(-[a-z]+){4}-\d\d$/);
+  await expect(page.locator('.sheet select[aria-label="How long"]')).toBeHidden();
+  const words = await made.textContent();
+  await page.click('.sheet button:has-text("Use this")');
+  await expect(page.locator('form.edit [aria-label="Password"]')).toHaveValue(words);
+
+  await page.click('.dock button');
+  await expect(page.locator('.hero-item h1')).toHaveText('Shop');
+  // Saved, and hidden until asked for.
+  await expect(page.locator('.value.secret')).not.toContainText(words);
+  await page.click('button[aria-label="Show Password"]');
+  await expect(page.locator('.value.secret')).toHaveText(words);
+});
+
+test('a verification code is shown, and its setup key is not', async ({ page, device }) => {
+  await signIn(page, await device());
+  await addOf(page, 'Login');
+  await page.fill('form.edit [aria-label="Title"]', 'Example Bank');
+  await page.fill('form.edit [aria-label="Verification code"]', 'GEZDGNBVGY3TQOJQ');
+  await page.click('.dock button');
+  await expect(page.locator('.value.otp')).toHaveText(/^\d{3} \d{3}$/);
+  expect(await page.innerText('body')).not.toContain('GEZD');
+
+  // Something that is not a setup key is refused.
+  await page.click('.dock button:has-text("Edit")');
+  await page.fill('form.edit [aria-label="Verification code"]', 'hello 1890');
+  await page.click('.dock button');
+  await expect(page.locator('form.edit p.error')).toContainText('setup key');
+});
+
+test('subscription costs are amounts, and are added up', async ({ page, device }) => {
+  const d = await device();
+  const space = await d.setUp();
+  await d.add(space, 'subscription', { title: 'Breakdown cover', cost: ['money', '£120'], every: 'year' });
+  await d.add(space, 'subscription', { title: 'Gym', cost: ['money', '£30'] });
+  await signIn(page, d);
+
+  await addOf(page, 'Subscription');
+  await page.fill('form.edit [aria-label="Title"]', 'Films');
+  await page.fill('form.edit [aria-label="Cost"]', 'nine pounds');
+  await page.selectOption('form.edit [aria-label="Paid"]', 'month');
+  await page.click('.dock button');
+  await expect(page.locator('form.edit p.error')).toContainText('not an amount');
+  await page.fill('form.edit [aria-label="Cost"]', '9.99');
+  await page.click('.dock button');
+  await expect(page.locator('.hero-item h1')).toHaveText('Films');
+  await page.goBack();
+
+  const strip = page.locator('button.nudge:has-text("Subscriptions")');
+  await expect(strip).toContainText('£19.99 a month, with 1 not counted');
+  await expect(page.locator('.row:has-text("Breakdown cover") .sub')).toHaveText('£120 a year');
+  await strip.click();
+  await expect(page.locator('.sheet .total strong')).toHaveText(['£19.99', '£239.88']);
+  await expect(page.locator('.sheet .row:has-text("Breakdown cover") .amount')).toHaveText('£10');
+  await expect(page.locator('.sheet .row:has-text("Gym") .sub')).toHaveText('It does not say how often it is paid.');
+  await page.click('.sheet .row:has-text("Gym")');
+  await expect(page.locator('.hero-item h1')).toHaveText('Gym');
+});

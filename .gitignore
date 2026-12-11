@@ -13,3 +13,6 @@ joining.db
 *.topdrawer
 !spike/test.topdrawer
 *.tdbackup
+
+# screen test output
+app/tests/screens/.results/

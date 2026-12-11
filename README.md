@@ -148,9 +148,38 @@ address):
   it: set-up and locking, what reaches disk, items, secrets, spaces,
   pairing two devices, passing changes, removing a device.
 
-The interface itself has no automated tests in the repository yet. It was
-checked by driving the desktop app and the Android app (on an emulator)
-through every screen.
+### The screens
+
+    cd app
+    npm install                      # once
+    npx playwright install chromium  # once: the browser the tests drive
+    npm run test:screens
+
+`app/tests/screens/` drives the interface (`app/ui`) in a headless browser.
+Each test starts its own devices: each is the development bridge
+(`shell/examples/bridge.rs`) with a store in a scratch folder, so the
+screens talk to the real shell and core. The bridge is rebuilt before every
+run. Any error the interface throws or logs fails the test.
+
+- `layout.spec.js` — the columns of a wide window, panels in place of
+  pop-ups, the phone's single column, the keyboard.
+- `items.spec.js` — making a password, verification codes, subscription
+  costs and their total.
+- `coming.spec.js` — what is coming up, across spaces.
+- `backup.spec.js` — recovery words, a backup file, bringing it back on a
+  second device.
+- `exchange.spec.js` — import and export.
+- `files.spec.js` — two paired devices passing files: which files are
+  offered, when Send is asked for, when a reply is asked for.
+
+What these do not reach is the layer under `app/src-tauri` (and the Android
+plugins): saving files, the clipboard, the Downloads folder, notifications,
+the device's own lock. `helpers.js` stands in for it with `fakeDesktop`.
+Those parts are checked by hand in the desktop app and on an emulator.
+
+When a fault is found in use, add the test that would have caught it:
+to `shell/tests/shell.rs` if it is in the logic, here if it is in the
+screens.
 
 The recovery phrase words are the EFF long word list (`core/src/words.txt`),
 by the Electronic Frontier Foundation, CC BY 3.0.
