@@ -181,6 +181,18 @@ When a fault is found in use, add the test that would have caught it:
 to `shell/tests/shell.rs` if it is in the logic, here if it is in the
 screens.
 
+### On the build server
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull
+request: both test suites, then the app built for Linux (deb, rpm,
+AppImage), Mac (dmg), Windows (msi, exe) and Android (a debug APK). The
+builds are unsigned and kept with the run for two weeks; nothing is
+published. The Android job fails if the APK asks for the internet
+permission.
+
+Not yet done there: signing for any platform, release builds for Android,
+and iOS. The Mac and Windows builds have never been run on a real machine.
+
 The recovery phrase words are the EFF long word list (`core/src/words.txt`),
 by the Electronic Frontier Foundation, CC BY 3.0.
 
