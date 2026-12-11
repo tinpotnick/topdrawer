@@ -9,6 +9,7 @@ mod backup;
 mod code;
 mod cover;
 mod exchange;
+mod generate;
 mod people;
 mod store;
 mod template;
@@ -205,6 +206,7 @@ impl<E: Entropy> Shell<E> {
                 Ok(json!({ "code": code, "left": left, "period": otp.period }))
             }
             // Read a QR code out of a picture from the camera or a file.
+            "generate" => generate::call(args, entropy),
             "read_code" => {
                 let size = |name: &str| args.get(name).and_then(Json::as_u64).unwrap_or(0) as usize;
                 let luma = args.get("data").and_then(Json::as_str).and_then(topdrawer_core::crypto::b64_decode).unwrap_or_default();

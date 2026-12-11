@@ -971,3 +971,34 @@ fn from_1password() {
     let (_, passport) = find(&mut shell, &space, "Passport");
     assert_eq!((passport["type"].as_str(), field(&passport, "holder")["value"].as_str(), field(&passport, "number")["value"].as_str(), passport["due"]["date"].as_str()), (Some("identity"), Some("Bob Example"), Some("P998877"), Some("2031-01-01")));
 }
+
+#[test]
+fn making_a_password() {
+    let dir = Dir::new("generate");
+    let mut shell = dir.shell();
+    setup(&mut shell);
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..40 {
+        let made = text(&shell.call("generate", &json!({ "kind": "random", "length": 16 }), NOW).unwrap());
+        assert_eq!(made.len(), 16);
+        assert!(made.chars().any(|c| c.is_ascii_lowercase()) && made.chars().any(|c| c.is_ascii_uppercase()));
+        assert!(made.chars().any(|c| c.is_ascii_digit()) && made.chars().any(|c| !c.is_ascii_alphanumeric()));
+        assert!(!made.contains(['l', 'I', 'O', '0', '1']), "look-alikes are left out: {made}");
+        seen.insert(made);
+    }
+    assert_eq!(seen.len(), 40);
+    let plain = text(&shell.call("generate", &json!({ "kind": "random", "length": 12, "symbols": false }), NOW).unwrap());
+    assert!(plain.chars().all(|c| c.is_ascii_alphanumeric()));
+
+    let phrase = text(&shell.call("generate", &json!({ "kind": "words", "words": 5, "dressed": false }), NOW).unwrap());
+    assert_eq!(phrase.split('-').count(), 5);
+    assert!(phrase.chars().all(|c| c.is_ascii_lowercase() || c == '-'));
+    let dressed = text(&shell.call("generate", &json!({ "kind": "words", "words": 4 }), NOW).unwrap());
+    let parts: Vec<&str> = dressed.split('-').collect();
+    assert_eq!(parts.len(), 5);
+    assert!(parts[0].chars().next().unwrap().is_ascii_uppercase());
+    assert!(parts[4].len() == 2 && parts[4].chars().all(|c| c.is_ascii_digit()));
+
+    assert!(shell.call("generate", &json!({ "kind": "random", "length": 4 }), NOW).is_err());
+    assert!(shell.call("generate", &json!({ "kind": "words", "words": 1 }), NOW).is_err());
+}

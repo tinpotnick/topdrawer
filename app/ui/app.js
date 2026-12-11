@@ -1789,6 +1789,48 @@ const INPUT_TYPE = { text: 'text', secret: 'password', code: 'text', date: 'date
 // Kinds whose value the edit screen is never given.
 const kept = (kind) => kind === 'secret' || kind === 'code';
 
+/// Make a new password: random characters, or random words that are
+/// easier to read out and type. `use` is given the one that is chosen.
+function makePassword(use) {
+  const saved = (() => { try { return JSON.parse(localStorage.getItem('make') || '{}'); } catch { return {}; } })();
+  const pick = (label, options, now) => {
+    const control = h('select', { 'aria-label': label }, options.map(([value, text]) => h('option', { value, selected: String(value) === String(now) }, text)));
+    return [h('label.field', null, h('span', null, label), control), control];
+  };
+  const [kindField, kind] = pick('Kind', [['random', 'Letters, numbers and symbols'], ['words', 'Words, easier to type']], saved.kind || 'random');
+  const [lengthField, length] = pick('How long', [[12, '12 characters'], [16, '16 characters'], [20, '20 characters'], [24, '24 characters'], [32, '32 characters']], saved.length || 20);
+  const [wordsField, words] = pick('How many words', [[4, 'Four words'], [5, 'Five words'], [6, 'Six words']], saved.words || 4);
+  const tick = (label, on) => {
+    const box = h('input', { type: 'checkbox', checked: on });
+    return [h('label.tick', null, box, h('span', null, label)), box];
+  };
+  const [symbolsField, symbols] = tick('Include symbols such as ! and ?', saved.symbols !== false);
+  const [dressedField, dressed] = tick('Add a capital letter and a number, which many websites insist on', saved.dressed !== false);
+  const shown = h('div.made', { 'aria-live': 'polite' });
+  const errorLine = h('p.error');
+  const again = async () => {
+    const random = kind.value === 'random';
+    lengthField.hidden = symbolsField.hidden = !random;
+    wordsField.hidden = dressedField.hidden = random;
+    const choice = { kind: kind.value, length: Number(length.value), words: Number(words.value), symbols: symbols.checked, dressed: dressed.checked };
+    localStorage.setItem('make', JSON.stringify(choice));
+    try {
+      shown.textContent = await call('generate', choice);
+      errorLine.textContent = '';
+    } catch (err) {
+      errorLine.textContent = String(err);
+    }
+  };
+  for (const control of [kind, length, words, symbols, dressed]) control.addEventListener('change', again);
+  sheet('Make a password',
+    shown, kindField, lengthField, symbolsField, wordsField, dressedField, errorLine,
+    h('div.actions', null,
+      h('button.btn', { onclick: again }, 'Another'),
+      h('button.btn.primary', { onclick: () => { if (shown.textContent) { use(shown.textContent); closeSheet(); } } }, 'Use this')),
+    h('button.btn.wide.quiet', { onclick: closeSheet }, 'Cancel'));
+  again();
+}
+
 async function showEdit({ space, item: id, type }) {
   const item = id ? await call('item', { space, item: id }) : { type, fields: [] };
   const template = overview.templates.find((t) => t.name === item.type);
@@ -1831,6 +1873,11 @@ async function showEdit({ space, item: id, type }) {
         show.textContent = 'Show';
       }
     } }, 'Show');
+    const make = row.kind === 'secret' && h('button.link.small', { type: 'button', onclick: () => makePassword((made) => {
+      row.control.value = made;
+      row.control.type = 'text';
+      show.textContent = 'Hide';
+    }) }, 'Make one');
     const scan = row.kind === 'code' && h('button.link.small', { type: 'button', onclick: async () => {
       const text = await scanCode('Scan the code the website shows');
       if (!text) return;
@@ -1839,7 +1886,7 @@ async function showEdit({ space, item: id, type }) {
       toast('Scanned');
     } }, 'Scan');
     fields.append(h('div.field', null,
-      h('div.field-head', null, h('span', null, row.label), show, scan),
+      h('div.field-head', null, h('span', null, row.label), make, show, scan),
       row.control,
       row.kind === 'code' && h('p.hint', null, 'For sites that ask for a six-digit code as well as a password. When the site shows a square code to scan with an authenticator app, scan it here.')));
   };

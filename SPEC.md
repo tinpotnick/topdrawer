@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.20 (2026-12-11). Everything here is open to change.
+Status: draft 0.21 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1360,3 +1360,24 @@ standard form, and nothing is dropped without being named.
   standard defines a zipped form); the reader accepts base32 and base64url,
   and a zip holding the JSON. 1Password's list of category numbers came
   from memory, not from its documentation.
+
+## 17. Making a password (built)
+
+Beside every secret box on the edit screen is *Make one*. The shell makes
+the password from the operating system's random source; the interface only
+shows it.
+
+- **Characters**: 12 to 32 of them (20 unless changed), from lower case,
+  upper case, digits and, unless turned off, the symbols `!@#$%&*-_=+?`.
+  The look-alikes `l I O 0 1` are left out. One of each class is always
+  present, by drawing again until that is so, which keeps every allowed
+  password equally likely. Twenty characters from 69 is about 122 bits.
+- **Words**: four, five or six from the same list of 7,776 as the recovery
+  words (§8.2), joined with hyphens: about 52, 65 or 78 bits. Unless turned
+  off, the first letter is a capital and two digits are added at the end,
+  because many websites refuse a password without them; that is there to
+  satisfy the rule, not for strength.
+- The last choices made are remembered on the device (the kind and length,
+  never a password).
+- The old password is still in the field's history after a new one is
+  saved, as with any edit.

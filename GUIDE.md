@@ -50,6 +50,19 @@ Press the **+** button at the bottom and choose what it is:
 Fill in what you know; every box except the title can be left empty. Use
 **Add a field** for anything the form does not have.
 
+**Making a new password.** Beside any password box, press **Make one**.
+Top Drawer offers a password it has picked at random, and you can choose
+between two kinds:
+
+- **Letters, numbers and symbols**, such as `NiR4%?WY8Ce-eURDUY78`. Best
+  when you will only ever copy and paste it.
+- **Words**, such as `Helmet-scrubber-scarring-blurry-55`. Just as good in
+  practice, and far easier if you ever have to read it out or type it on a
+  television.
+
+Press **Another** until you like one, then **Use this**. Remember to change
+the password on the website too: Top Drawer only keeps it.
+
 To find something, type in the search bar. To copy a detail, press the copy
 symbol beside it. A copied password is cleared from the clipboard after 30
 seconds.
