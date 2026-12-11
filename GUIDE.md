@@ -242,9 +242,12 @@ file on by message, email or a shared folder. One file does for everyone in
 the space and all their devices. The other person presses **☰**, then
 **Open a file**.
 
-When there is nothing new the Send strip is not shown. You can still send a
-file from **⋯**, **Send a file**: it tells the others that this device is up
-to date, so their files stop repeating what you already have.
+Once you have pressed Send, the strip goes away until you change something
+else. Top Drawer cannot know whether the file arrived: it finds that out
+only when a file comes back from the other device. So if a file goes
+astray, send another from **⋯**, **Send a file**. It carries everything the
+other device has not confirmed. The same menu is how to send a file when
+you have changed nothing, which tells the others this device is up to date.
 
 On a phone there is a shorter way: tap the file in the message, choose
 **Open with**, then **Top Drawer**.

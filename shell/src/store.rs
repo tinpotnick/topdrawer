@@ -72,6 +72,12 @@ pub struct SpaceEntry {
     pub id: SpaceId,
     /// This device's own name for the space; not shared.
     pub name: String,
+    /// How many changes this device had made when it last made a file to
+    /// send. What it has made since is what there is to send; whether the
+    /// others have received the earlier ones is a separate matter, known
+    /// only when a file comes back.
+    #[serde(default)]
+    pub sent: u64,
 }
 
 pub struct Store {

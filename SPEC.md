@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.30 (2026-12-11). Everything here is open to change.
+Status: draft 0.31 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1129,10 +1129,18 @@ drive. Those all take a pasted file. So, decided 2026-12-11:
   also proposed and set aside for now. Either may come back; the files are
   encrypted, so the carrier need not be trusted.
 
-- The *Send* strip on a space shows only when another device lacks
-  changes, and names the device (or says how many). The count is the most
-  any one device lacks, so a device that never sends a file back keeps
-  the strip up; naming it is how the person finds out which. *Open a file* is not repeated there: it is under ☰ or in the
+- The *Send* strip on a space shows only when this device has made
+  changes since it last made a file to send, and some device still lacks
+  them; it names the device (or says how many). The profile keeps, for
+  each space, how many changes of its own the device had made at its last
+  send. First built as "the most any one device is not known to have",
+  which was wrong in use (Nick, 2026-12-11): after sending, the sender
+  went on being told to send until a file came back, and the receiver,
+  with nothing new, was shown no way to send one. What is unconfirmed is
+  still known (`unconfirmed`, and the devices `waiting`) and is said in
+  the ⋯ menu under *Send a file*, for when a file went astray. Passing on
+  another device's changes is never prompted; the bundle carries them
+  whenever a file is next made. *Open a file* is not repeated there: it is under ☰ or in the
   first column. A file with nothing new, which still acknowledges what
   this device has received, is sent from the space's ⋯ menu.
 - Wording (2026-12-11): *Import* and *Export*, not "Bring in from another

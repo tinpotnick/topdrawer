@@ -385,11 +385,17 @@ fn pairing_and_passing_changes() {
     assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["to_send"], 3);
     assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["waiting"], json!(["Bobbette (Phone)"]));
     carry(&mut bob, &mut bobbette, &space);
+    // Once the file is made Bob is not asked to send again, though he
+    // cannot yet know that she has it. She is not asked to send anything.
+    let bobs = bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0].clone();
+    assert_eq!((bobs["to_send"].as_u64(), bobs["unconfirmed"].as_u64()), (Some(0), Some(3)));
+    assert_eq!(bobbette.call("overview", &json!({}), NOW).unwrap()["spaces"].as_array().unwrap().iter().find(|s| s["id"] == space.as_str()).unwrap()["to_send"], 0);
     assert_eq!(bobbette.call("space", &json!({ "space": space }), NOW).unwrap()["items"].as_array().unwrap().len(), 2);
     // Bob learns she has it from her next file.
     assert_eq!(carry(&mut bobbette, &mut bob, &space)["first"], false);
     assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["to_send"], 0);
     assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["waiting"], json!([]));
+    assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["unconfirmed"], 0);
 
     // All of it is still there after a restart.
     let mut bobbette = b.shell();

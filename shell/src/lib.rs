@@ -153,7 +153,7 @@ impl<E: Entropy> Shell<E> {
             version: 1,
             person,
             device,
-            spaces: vec![SpaceEntry { id: replica.space(), name: text(args, "space")? }],
+            spaces: vec![SpaceEntry { id: replica.space(), name: text(args, "space")?, sent: 0 }],
             joining: None,
             backup_key: None,
         };
@@ -305,7 +305,7 @@ impl<E: Entropy> Shell<E> {
                 let id = replica.space();
                 store.save_space(&open.key, &replica, entropy)?;
                 open.spaces.insert(id, replica);
-                open.profile.spaces.push(SpaceEntry { id, name });
+                open.profile.spaces.push(SpaceEntry { id, name, sent: 0 });
                 store.save_profile(&open.key, &open.profile, entropy)?;
                 Ok(json!(id.to_string()))
             }
@@ -380,7 +380,10 @@ impl Open {
                 "people": people.len(),
                 // False once this device has learned it was removed.
                 "member": replica.is_member(),
-                "to_send": people::to_send(replica),
+                // Made here since the last file was made, and still wanted.
+                "to_send": people::to_send(replica, entry.sent),
+                // The most any one device is not yet known to have.
+                "unconfirmed": people::unconfirmed(replica),
                 "waiting": people::waiting(replica),
             }));
             for (id, item) in replica.state().items() {

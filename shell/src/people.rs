@@ -159,8 +159,15 @@ fn send(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut imp
         return Err("Nobody else is in this space yet.".into());
     }
     let bundle = space.seal(None, now, entropy);
+    let made = own_changes(space);
     // The key chain has moved on: that is saved before the file goes anywhere.
-    open.persist(store, entropy, id_of(args, "space")?)?;
+    let id = id_of(args, "space")?;
+    open.persist(store, entropy, id)?;
+    // From here on, only what is made after this file counts as "to send".
+    if let Some(entry) = open.profile.spaces.iter_mut().find(|e| e.id == id) {
+        entry.sent = made;
+        store.save_profile(&open.key, &open.profile, entropy)?;
+    }
     Ok(json!({ "data": b64_encode(&bundle) }))
 }
 
@@ -191,7 +198,7 @@ fn open_file(args: &Json, open: &mut Open, store: &Store, entropy: &mut impl Ent
             let from = json!({ "person": card.person, "device": card.device });
             store.save_space(&open.key, &replica, entropy)?;
             open.spaces.insert(id, replica);
-            open.profile.spaces.push(SpaceEntry { id, name: name.clone() });
+            open.profile.spaces.push(SpaceEntry { id, name: name.clone(), sent: 0 });
             // The pairing key has done its job and goes with this.
             open.profile.joining = None;
             store.save_profile(&open.key, &open.profile, entropy)?;
@@ -229,9 +236,23 @@ fn open_file(args: &Json, open: &mut Open, store: &Store, entropy: &mut impl Ent
 
 // ---- what the interface is shown -------------------------------------------
 
-/// The most changes any one other device is still to be sent.
-pub(crate) fn to_send(space: &Replica) -> u64 {
+/// How many changes this device has made in the space.
+fn own_changes(space: &Replica) -> u64 {
+    space.status().first().map_or(0, |s| s.mine_total)
+}
+
+/// The most changes any one other device is not yet known to have. It
+/// falls only when a file comes back from that device.
+pub(crate) fn unconfirmed(space: &Replica) -> u64 {
     space.status().iter().map(|s| s.behind).max().unwrap_or(0)
+}
+
+/// Changes made on this device since it last made a file to send, that
+/// some other device still lacks. This is what prompts sending: a file
+/// that has been sent is not asked for again just because no reply has
+/// come, and passing on other devices' changes is not asked for either.
+pub(crate) fn to_send(space: &Replica, sent: u64) -> u64 {
+    own_changes(space).saturating_sub(sent).min(unconfirmed(space))
 }
 
 /// The other devices that are still to be sent something, by name.

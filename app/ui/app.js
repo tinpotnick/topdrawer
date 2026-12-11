@@ -994,7 +994,9 @@ function spaceMenu(space) {
         h('span.text', null, h('div.title', null, 'Send a file'),
           h('div.sub.wrap', null, space.to_send > 0
             ? `${count(space.to_send, 'change')} the others do not have yet.`
-            : 'Nothing new, but it tells the others this device is up to date.'))),
+            : space.unconfirmed > 0
+              ? `Nothing new since your last file. ${space.waiting.join(', ')} ${space.waiting.length === 1 ? 'has' : 'have'} not sent one back yet, so send again if that file went astray.`
+              : 'Nothing new, but it tells the others this device is up to date.'))),
       h('button.row', {
         onclick: () => nameSheet('Rename space', space.name, 'Save', (name) => call('rename_space', { space: space.id, name })),
       }, glyph('note'),
