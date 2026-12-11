@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.12 (2026-12-11). Everything here is open to change.
+Status: draft 0.13 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -861,7 +861,8 @@ password setup.
 
 Decided so far: the name; Tauri with a Rust core; person is a protocol concept
 with devices tracked separately; a space is the unit of access (no per-replica
-addressing); items move between spaces, never link; edits beat an unseen
+addressing); items move between spaces and are never in two at once (an item
+may point at another in the same space, §14.4); edits beat an unseen
 delete; QR-only pairing; ratchet from day one; five-word recovery phrase;
 rekey at 30 days / 100 bundles; receivers keep no skipped bundle keys; the
 keeper mechanism (§8.3) is built with the backup file in slice 4.
@@ -1032,3 +1033,130 @@ Noted while writing this, deliberately not changed yet:
 - "What is due soon" (task 2) has no view of its own across spaces.
 - The device glyph is always a phone.
 - Change counts are protocol changes, not items (§10).
+
+## 14. Keeping things covered (agreed 2026-12-11, not built)
+
+One driver for the app is not forgetting to renew something that matters,
+such as the house insurance. This section is the design for that. It is the
+first part of the functional pass.
+
+It must work for someone who is wary of technology: nothing here may need a
+new idea to be learnt beyond "this is due" and "this is done".
+
+### 14.1 The item is the need; this year's details are a term
+
+An item such as "Car insurance" stands for the thing that must stay covered,
+not for one year's policy. The provider, policy number, dates and cost are
+its current **term**.
+
+- **Renewing replaces the term in place.** The item stays; the old term is
+  kept under "Previous years" on the same item. This is the same whether the
+  provider is the same or a different one.
+- A renewal does not create a new item. A new item each year would fill the
+  list with dead policies, break anything that points at the item (§14.4),
+  and give two unrelated items if two people renew before syncing. In place,
+  two renewals are ordinary edits to the same fields and the existing merge
+  rule and clash display (§4.3) deal with them.
+- The same applies to anything with a date that comes round: MOT, passport,
+  boiler service. The wording changes ("Done, next due…") but not the
+  mechanism.
+- No separate asset ("Car", which needs insurance, MOT and tax) is modelled.
+  The item already persists as the standing need. An asset could later be a
+  grouping of such items; nothing here rules it out.
+
+To settle when built: which template fields belong to the term, and whether
+"Previous years" is derived from the per-field history at each renewal or
+stored as a snapshot. Deriving it is preferred, since it adds nothing to
+merge.
+
+### 14.2 A date is never finished until someone says so
+
+An item with a date that has come due can be closed in only these ways:
+
+- **Renewed** (or "Done"): asks for the new date, offered as one term on from
+  the old one, and any details that changed.
+- **I have already added the new one**: pick the item that replaced it; this
+  one closes.
+- **No longer needed**: it closes.
+
+Until one of these is chosen it escalates and stays put: a quiet card from 30
+days before, amber from 14, red and held at the top once overdue. It shows
+on every device in the space, and closing it on one closes it for all at the
+next sync.
+
+Closed items are not deleted. They go to an "Old" list in the space, from
+which they can be reopened.
+
+### 14.3 When someone adds a new policy instead of renewing
+
+This must not leave the old one nagging with no obvious way out. Two places
+catch it, and neither depends on matching names:
+
+- **On adding.** If anything in the space is due within about 60 days, or
+  overdue, the first question is "Is this replacing one of these?", listing
+  them, with "No, it is new". Choosing one turns the add into a renewal of
+  that item. When nothing is due the question is not asked.
+- **On the reminder.** "I have already added the new one" (§14.2).
+
+### 14.4 Sign-in details are linked, and the link is not shown
+
+A sign-in belongs to an account with a provider, which outlives any one
+term: the provider may be dropped and returned to a year later, and one
+sign-in often covers several policies. So the sign-in is its own `login`
+item and the policy points at it.
+
+- The person never sees a link. The policy has an "Online account" part
+  showing the sign-in name and password, with copy and reveal in place.
+- Filling it in on the policy creates a real `login` item named after the
+  provider, which appears in the list and in search. "Use one already here"
+  picks an existing login instead.
+- **Same space only.** A login in one space cannot be attached to an item in
+  another, since the other people there could not read it. If either item is
+  moved to another space the attachment is dropped, and the app says so
+  before the move.
+- The login outlives the policy: closing, renewing away from or deleting the
+  policy leaves it. Deleting the login empties the "Online account" part.
+- The login's own screen says what uses it.
+
+In the data this is one field on the policy holding the login's item id; it
+merges like any other field. It needs a new field kind.
+
+Known cost: a login appears in the list that the person did not knowingly
+create.
+
+### 14.5 Subscriptions
+
+Subscriptions are the same problem from the other side: the risk is not that
+they lapse but that they carry on, paid for and unused. They should be listed
+so that they can be remembered and cancelled.
+
+- A `subscription` starter type: what it is, cost, how often it is paid, the
+  next payment or renewal date, how to cancel, and an online account (§14.4).
+- The closing rule of §14.2 applies with the question turned round. Before a
+  yearly renewal, or once a year for one that rolls monthly, the card asks
+  "Still want this?" with **Keep** (quiet until next time) and **Cancel
+  it**, which shows how to cancel and the sign-in, then "I have cancelled",
+  which closes it.
+- A free trial is a subscription whose date is when charging starts; the
+  reminder comes before it.
+- Cost is recorded as an amount and a period, not free text, so that a space
+  can show what its subscriptions come to each month. This needs the `money`
+  kind (§4.1), which the app does not yet offer.
+
+Steer for the design as a whole: every dated item ends in one of three
+answers, **keep**, **change** or **stop**, and the wording for each type is
+chosen from those. Renewing a policy and keeping a subscription are the same
+act.
+
+### 14.6 Open
+
+- **Reminders when the app is shut.** As built, the app reminds only when it
+  is opened, which is a few times a month; that is not enough to rely on.
+  Proposed: notifications scheduled on the phone itself (no network needed,
+  never showing a secret, §4.1), with "add to calendar" as a later extra.
+  Not yet agreed.
+- **Cover that was never recorded.** The closing rule cannot notice a new car
+  with no policy. Proposed: a short "Worth having" list of common items, each
+  added with a tap or dismissed with "Not for us". Not yet agreed.
+- How long before a date the first card appears, per type (30 days suits a
+  policy; a passport wants months).
