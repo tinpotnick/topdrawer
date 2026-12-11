@@ -156,6 +156,12 @@ by the Electronic Frontier Foundation, CC BY 3.0.
 The typefaces shipped in `app/ui/fonts` are Figtree and JetBrains Mono, both
 under the SIL Open Font License 1.1 (licence texts alongside them).
 
+## User guide
+
+`GUIDE.md` is the guide for people using the app. It is kept in step with the
+app: any change a user would see, or to what is and is not encrypted, goes in
+it as part of the same work.
+
 ## Design mock-ups
 
 Open `design/looks.html` in a browser. It shows three candidate looks side by
