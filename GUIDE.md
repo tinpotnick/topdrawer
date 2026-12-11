@@ -35,7 +35,9 @@ the same things are laid out side by side:
   this guide says "press ☰", press **This device**.
 - **In the middle**: what is in the space, with the search box and the
   **Add** button at the top. Where this guide says "press +", use **Add**.
-- **On the right**: the thing you chose from the list.
+- **On the right**: whatever you open. The thing you chose from the list,
+  and also every menu, form and question: nothing pops up over the window.
+  The arrow at the top of the right-hand side goes back.
 
 Make the window narrow and it goes back to the phone's layout.
 

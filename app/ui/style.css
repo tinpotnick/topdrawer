@@ -441,7 +441,6 @@ video.scan { display: block; width: 100%; max-height: 46vh; border-radius: 22px;
 .row[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
 
 body.wide { display: grid; grid-template-columns: 248px minmax(340px, 420px) minmax(0, 1fr); height: 100dvh; overflow: hidden; }
-body.wide.solo { grid-template-columns: 248px minmax(0, 1fr); }
 
 body.wide #side {
   display: flex; flex-direction: column; gap: 2px; padding: 18px 12px 16px; overflow-y: auto;
@@ -455,13 +454,14 @@ body.wide #side {
 }
 .side-btn:hover { background: rgb(255 255 255 / 14%); }
 .side-btn[aria-current="true"] { background: #fff; color: var(--hero); }
+.side-btn[aria-pressed="true"] { background: rgb(255 255 255 / 22%); color: #fff; }
 .side-btn .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .side-btn .n { font-size: 0.8125rem; opacity: 0.8; font-variant-numeric: tabular-nums; }
 .side-gap { flex: 1; min-height: 20px; }
 .side-who { padding: 12px 12px 0; font-size: 0.8125rem; opacity: 0.8; overflow-wrap: anywhere; }
 #side :focus-visible { outline-color: #fff; }
 
-body.wide:not(.solo) #list {
+body.wide #list {
   display: flex; flex-direction: column; padding: 18px 20px 28px; overflow-y: auto;
   border-right: 1px solid color-mix(in srgb, var(--hue) 16%, transparent);
 }
@@ -491,3 +491,21 @@ body.wide .dock .btn { min-height: 50px; border-radius: 18px; }
 .icon-btn { position: relative; }
 .icon-btn .dot { position: absolute; top: 9px; right: 8px; width: 10px; height: 10px; border-radius: 50%; background: #ffd166; box-shadow: 0 0 0 2px var(--hero); }
 .side-btn .alert { flex: none; padding: 3px 9px; border-radius: 999px; background: #ffd166; color: #3a2a00; font-size: 0.75rem; font-weight: 700; white-space: nowrap; }
+
+/* On a wide window a panel is not a pop-up: it takes the last column. */
+body.wide #side { grid-column: 1; grid-row: 1; }
+body.wide #list { grid-column: 2; grid-row: 1; }
+body.wide #app, body.wide #layer { grid-column: 3; grid-row: 1; }
+body.wide #layer {
+  position: static; z-index: 3; display: block; overflow-y: auto; min-height: 0;
+  padding: 20px max(24px, calc((100% - 640px) / 2)) 24px;
+  background: var(--page); animation: fade 0.15s;
+}
+body.wide #layer:empty { display: none; }
+body.wide .sheet { max-width: none; max-height: none; overflow: visible; padding: 0; border-radius: 0; background: none; animation: none; }
+body.wide .sheet .bar { margin-bottom: -6px; }
+body.wide .sheet h2 { font-size: 1.875rem; }
+body.wide .sheet .row { background: var(--card); }
+body.wide .sheet .field { background: var(--card); }
+body.wide .sheet .glyph { background: var(--tone); }
+body.wide .sheet .btn.wide { align-self: flex-start; width: auto; min-width: 200px; }

@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.27 (2026-12-11). Everything here is open to change.
+Status: draft 0.28 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1161,13 +1161,19 @@ tablet on its side gets it too.
   search, anything needing attention, coming up, subscriptions, and the
   list. It stays while an item is open, being edited or being renewed, and
   marks the open one.
-- **Right**: the open item, or a prompt to choose one. Other screens
-  (backup, people and devices, adding a device, joining) take the middle
-  and right together.
+- **Right**: whatever is open: an item, or a prompt to choose one, or any
+  other screen (backup, people and devices, adding a device, joining). The
+  list stays beside all of them.
+- **No pop-ups** (steer from Nick, 2026-12-11: "I don't like modals").
+  What is a sheet rising from the bottom on a phone is, on a wide window,
+  a panel that takes the right column over whatever was there, with a
+  back arrow at its top; Esc also closes it. What was underneath, a
+  half-filled form for instance, is still there when it closes. *This
+  device* and *Backup* in the first column are marked while theirs is the
+  panel or screen that is open.
 - Choosing a second item replaces the first in the back history. What is
   typed in search is kept while moving between items.
-- Sheets are centred panels. The main action sits bottom right at an
-  ordinary size. Movement between screens is a fade.
+- The main action sits bottom right at an ordinary size. Movement between screens is a fade.
 - Keys: Ctrl+F search, Ctrl+N add, Ctrl+L lock, Esc closes a panel.
 - Changing the window's width lays it out again, except in the middle of
   an edit, which would lose what was typed.

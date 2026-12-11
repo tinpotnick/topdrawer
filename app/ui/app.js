@@ -31,8 +31,8 @@ const listPane = document.getElementById('list');
 // space, then the thing that is open. On a narrow one it is one column.
 const wideWindow = matchMedia('(min-width: 900px)');
 const isWide = () => document.body.classList.contains('wide');
-// Screens that keep the list beside them.
-const BESIDE_LIST = ['home', 'item', 'edit', 'renew'];
+// Screens that belong to the device's backup.
+const BACKUP_SCREENS = ['backup', 'words', 'paper', 'restore'];
 const fill = (el, ...parts) => el.replaceChildren(...parts.flat(3).filter((p) => p !== null && p !== undefined && p !== false));
 let overview = null;
 let deviceLock = false;
@@ -312,8 +312,8 @@ function binButton(name) {
 // Coming back to the window may be after downloading a file.
 window.addEventListener('focus', async () => {
   const screen = history.state?.screen || 'home';
-  if (!desktopFiles || !overview || layer.firstChild || !BESIDE_LIST.includes(screen) || screen === 'edit') return;
-  if (screen !== 'home' && !isWide()) return;
+  if (!desktopFiles || !overview || layer.firstChild) return;
+  if (screen !== 'home' && !(isWide() && screen === 'item')) return;
   const found = await arrival();
   if ((found?.name || '') !== arrivedShown) render();
 });
@@ -348,18 +348,33 @@ function pickFile() {
 }
 
 function closeSheet() {
+  const wasMenu = layer.dataset.menu;
   layer.replaceChildren();
+  delete layer.dataset.menu;
+  if (wasMenu && overview && isWide()) drawSide(history.state || {});
 }
 
+/// A panel over what is on screen. On a phone it rises from the bottom. On
+/// a wide window nothing pops up: it takes the last column, like any other
+/// thing that is opened, with a way back at the top.
 function sheet(title, ...content) {
-  const box = h('div.sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabIndex: -1 }, h('div.grab'), h('h2', null, title), ...content);
+  const wide = isWide();
+  const box = h('div.sheet', { role: wide ? 'region' : 'dialog', 'aria-modal': wide ? null : 'true', 'aria-label': title, tabIndex: -1 },
+    wide ? h('header.bar', null, h('button.icon-btn', { 'aria-label': 'Back', onclick: closeSheet }, icon('back'))) : h('div.grab'),
+    h('h2', null, title), ...content);
+  // A panel opened from "This device" still belongs to it; any other does not.
+  const fromMenu = layer.dataset.menu && layer.contains(document.activeElement);
+  if (layer.dataset.menu && !fromMenu) {
+    delete layer.dataset.menu;
+    if (overview && wide) drawSide(history.state || {});
+  }
   layer.replaceChildren(box);
   // Typing starts in the first field; otherwise focus just moves inside.
   (box.querySelector('input, select, textarea') || box).focus();
   return box;
 }
 
-layer.addEventListener('click', (e) => { if (e.target === layer) closeSheet(); });
+layer.addEventListener('click', (e) => { if (e.target === layer && !isWide()) closeSheet(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
 
 /// Run a form's work with its button disabled, showing any error in place.
@@ -466,12 +481,11 @@ async function render() {
   try {
     overview = await call('overview', { today: today() });
     const wide = wideWindow.matches;
-    const beside = wide && BESIDE_LIST.includes(state.screen);
-    document.body.className = wide ? (beside ? 'wide' : 'wide solo') : '';
+    document.body.className = wide ? 'wide' : '';
     if (wide && state.space && overview.spaces.some((s) => s.id === state.space)) localStorage.setItem('space', state.space);
     setHue(state.space || (wide || state.screen === 'home' ? currentSpace().id : null));
     if (wide) drawSide(state); else side.replaceChildren();
-    if (beside) await showHome(state); else listPane.replaceChildren();
+    if (wide) await showHome(state); else listPane.replaceChildren();
     await setReminders();
     // Words and backup files are dropped as soon as their screens are left.
     if (state.screen !== 'words') newWords = null;
@@ -670,16 +684,16 @@ function drawSide(state) {
     h('div.side-brand', null, icon('drawer', 24), 'Top Drawer'),
     h('div.side-label', null, 'Spaces'),
     overview.spaces.map((s) => h('button.side-btn', {
-      'aria-current': String(s.id === here.id && BESIDE_LIST.includes(state.screen)),
+      'aria-current': String(s.id === here.id),
       onclick: () => { localStorage.setItem('space', s.id); go('home', {}, state.screen === 'home'); },
     }, h('span.name', null, s.name), h('span.n', null, String(s.items)))),
     button('plus', 'New space', addSpace),
     h('div.side-gap'),
     // Backup is here only while it wants attention; otherwise it is under
     // "This device" with the other things that are not for every day.
-    backupDue() && h('button.side-btn', { onclick: () => go('backup') }, icon('drawer', 20),
+    backupDue() && h('button.side-btn', { 'aria-pressed': String(BACKUP_SCREENS.includes(state.screen) && !layer.dataset.menu), onclick: () => go('backup') }, icon('drawer', 20),
       h('span.name', null, 'Backup'), h('span.alert', null, backupDue())),
-    button('menu', 'This device', deviceMenu, { 'aria-current': String(['backup', 'words', 'paper', 'restore'].includes(state.screen)) }),
+    button('menu', 'This device', deviceMenu, { 'aria-pressed': String(!!layer.dataset.menu || (!backupDue() && BACKUP_SCREENS.includes(state.screen))) }),
     button('lock', 'Lock', lock),
     h('div.side-who', null, `${overview.person} · ${overview.device}`));
 }
@@ -968,6 +982,9 @@ function deviceMenu() {
       h('button.row', { onclick: lock }, glyph('lock'),
         h('span.text', null, h('div.title', null, 'Lock')))),
     h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
+  // On a wide window, show in the first column that this is what is open.
+  layer.dataset.menu = 'device';
+  if (isWide()) drawSide(history.state || {});
 }
 
 function forgetSpace(space) {
