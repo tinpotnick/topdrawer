@@ -513,3 +513,10 @@ body.wide .sheet .btn.wide { align-self: flex-start; width: auto; min-width: 200
 /* What belongs to the whole device has everything beside the first column. */
 body.wide.solo #list { display: none; }
 body.wide.solo #app, body.wide.solo #layer { grid-column: 2 / 4; padding-inline: max(24px, calc((100% - 680px) / 2)); }
+
+/* Coming up, across spaces. */
+.side-btn .alert.late { background: #ffb4ab; color: #5c0a05; }
+.side-btn .alert.quiet { background: rgb(255 255 255 / 22%); color: #fff; }
+.side-btn .dot, .tab .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #ffd166; }
+.tab .dot { display: inline-block; margin-left: 7px; vertical-align: 1px; }
+.more-in { display: block; min-height: 40px; margin: 6px 4px 0; }

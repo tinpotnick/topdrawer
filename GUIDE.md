@@ -39,7 +39,8 @@ the same things are laid out side by side:
   and also every menu, form and question: nothing pops up over the window.
   The arrow at the top of the right-hand side goes back.
 - **This device** and **Backup** are not about any one space, so they take
-  the middle and the right together.
+  the middle and the right together. So does **Coming up**, at the top
+  left, which lists what is due in all your spaces.
 
 Make the window narrow and it goes back to the phone's layout.
 
@@ -98,6 +99,10 @@ Anything with a renewal or expiry date reminds you before the date.
   around, a week if you just renew.
 - It appears under "Coming up", turns amber two weeks before, and red when
   the date has passed.
+- Each space shows what is coming up in that space. If something is due in
+  a different space, that space is marked with a yellow dot: on a phone,
+  on its name at the top, with a line saying how many; on a computer, in
+  the list on the left, where **Coming up** shows everything together.
 - **It does not go away by itself.** Open it and choose one of:
   - **Renewed**: put in the new date and anything that changed, such as a
     new provider or price. Last year's details are kept on the same item

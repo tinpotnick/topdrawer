@@ -35,7 +35,7 @@ const isWide = () => document.body.classList.contains('wide');
 const BACKUP_SCREENS = ['backup', 'words', 'paper', 'restore'];
 // What belongs to the whole device, not to a space, has the window to
 // itself beside the first column: the list of a space is put away.
-const DEVICE_SCREENS = [...BACKUP_SCREENS, 'join'];
+const DEVICE_SCREENS = [...BACKUP_SCREENS, 'join', 'coming'];
 function setSolo() {
   const alone = !!layer.dataset.menu || DEVICE_SCREENS.includes(history.state?.screen);
   document.body.classList.toggle('solo', isWide() && alone);
@@ -473,7 +473,7 @@ function drawFlow(top, ...parts) {
 
 const screens = {
   home: showHome, item: showItem, edit: showEdit, renew: showRenew, members: showMembers, admit: showAdmit, join: showJoin,
-  backup: showBackup, words: showWords, paper: showPaper, restore: showRestore,
+  backup: showBackup, words: showWords, paper: showPaper, restore: showRestore, coming: showComing,
 };
 
 function go(screen, params = {}, replace = false) {
@@ -689,14 +689,19 @@ function currentSpace() {
 /// whole device.
 function drawSide(state) {
   const here = currentSpace();
+  const soonest = overview.coming_up[0];
   const button = (name, label, onclick, more) => h('button.side-btn', { onclick, ...more }, icon(name, 20), h('span.name', null, label));
   fill(side,
     h('div.side-brand', null, icon('drawer', 24), 'Top Drawer'),
+    // What is due in any space: it belongs to the device, like Backup.
+    soonest && h('button.side-btn', { 'aria-pressed': String(state.screen === 'coming' && !layer.dataset.menu), onclick: () => go('coming', {}, state.screen === 'coming') },
+      icon('policy', 20), h('span.name', null, 'Coming up'), h(`span.alert.${soonest.due.level}`, null, dueShort(soonest.due.days))),
     h('div.side-label', null, 'Spaces'),
     overview.spaces.map((s) => h('button.side-btn', {
       'aria-current': String(s.id === here.id),
+      'aria-label': dueIn(s.id) ? `${s.name}: something is coming up` : s.name,
       onclick: () => { localStorage.setItem('space', s.id); go('home', {}, state.screen === 'home'); },
-    }, h('span.name', null, s.name), h('span.n', null, String(s.items)))),
+    }, h('span.name', null, s.name), dueIn(s.id) && h('span.dot'), h('span.n', null, String(s.items)))),
     button('plus', 'New space', addSpace),
     h('div.side-gap'),
     // Backup is here only while it wants attention; otherwise it is under
@@ -706,6 +711,24 @@ function drawSide(state) {
     button('menu', 'This device', deviceMenu, { 'aria-pressed': String(!!layer.dataset.menu || (!backupDue() && BACKUP_SCREENS.includes(state.screen))) }),
     button('lock', 'Lock', lock),
     h('div.side-who', null, `${overview.person} · ${overview.device}`));
+}
+
+/// Whether anything in a space is coming up.
+const dueIn = (spaceId) => overview.coming_up.some((c) => c.space === spaceId);
+
+/// Everything that is coming up, in every space, soonest first.
+async function showComing() {
+  const rows = overview.coming_up.map((c) => h('button.row', {
+    onclick: () => { localStorage.setItem('space', c.space); go('item', { space: c.space, item: c.id }); },
+  }, glyph(c.type),
+    h('span.text', null, h('div.title', null, c.title), h('div.sub', null, `${showDate(c.due.date)} · in ${c.space_name}`)),
+    dueTag(c.due, true),
+    h('span.chev', null, icon('next', 20))));
+  draw(
+    h('header.bar', null, h('button.icon-btn', { 'aria-label': 'Back', onclick: () => history.back() }, icon('back'))),
+    h('h1', null, 'Coming up'),
+    h('p.lead', null, 'Renewals and dates that are near, in all your spaces.'),
+    rows.length > 0 ? h('div.card', null, rows) : h('div.empty', null, h('strong', null, 'Nothing is coming up'), 'Dates appear here as they get near.'));
 }
 
 /// The last column of a wide window when nothing is open in it.
@@ -742,7 +765,7 @@ async function showHome(state = {}) {
         overview.spaces.map((s) => h('button.tab', {
           'aria-pressed': String(s.id === space.id),
           onclick: () => { localStorage.setItem('space', s.id); motion = 'fade'; render(); },
-        }, s.name)),
+        }, s.name, s.id !== space.id && dueIn(s.id) && h('span.dot'))),
         h('button.tab.add', { 'aria-label': 'New space', title: 'New space', onclick: addSpace }, icon('plus', 20))),
       h('button.icon-btn', { 'aria-label': backupDue() ? 'Top Drawer on this device: the backup needs attention' : 'Top Drawer on this device', title: 'This device', onclick: deviceMenu },
         icon('menu'), backupDue() && h('span.dot')),
@@ -804,13 +827,23 @@ async function showHome(state = {}) {
         : `${space.waiting.length} devices do not have ${space.to_send === 1 ? 'it' : 'them'} yet.`)),
     h('button.go', { onclick: () => sendChanges(space) }, 'Send'));
 
-  const coming = overview.coming_up.length > 0 && h('section.section', null,
+  // Only what is in this space. What is due elsewhere is in the first
+  // column of a wide window; a phone marks the other space's tab and says
+  // here how many there are.
+  const mine = overview.coming_up.filter((c) => c.space === space.id);
+  const elsewhere = isWide() ? [] : overview.spaces.filter((s) => s.id !== space.id && dueIn(s.id));
+  const coming = mine.length + elsewhere.length > 0 && h('section.section', null,
     h('h2', null, 'Coming up'),
-    h('div.cards', null, overview.coming_up.map((c) => h('button.due-card', {
-      onclick: () => { localStorage.setItem('space', c.space); go('item', { space: c.space, item: c.id }); },
+    mine.length > 0 && h('div.cards', null, mine.map((c) => h('button.due-card', {
+      onclick: () => openItem(c.space, c.id),
     }, h(`span.big.${c.due.level}`, null, dueShort(c.due.days)),
       h('span.title', null, c.title),
-      h('span.sub', null, `${showDate(c.due.date)} · ${c.space_name}`)))));
+      h('span.sub', null, showDate(c.due.date))))),
+    elsewhere.map((s) => {
+      const n = overview.coming_up.filter((c) => c.space === s.id).length;
+      return h('button.link.more-in', { onclick: () => { localStorage.setItem('space', s.id); motion = 'fade'; render(); } },
+        `${n}${mine.length > 0 ? ' more' : ''} in ${s.name}`);
+    }));
 
   const subs = list.subscriptions;
   const paying = subs.counted.length + subs.missed.length > 0 && h('button.nudge', { onclick: () => subscriptionsSheet(space, subs) }, glyph('subscription'),
@@ -932,6 +965,8 @@ function nameSheet(title, value, action, onSave) {
 function newSpace() {
   nameSheet('New space', '', 'Create', async (name) => {
     localStorage.setItem('space', await call('new_space', { name }));
+    // Show the new space, not whatever was open in the old one.
+    if (history.state?.screen && history.state.screen !== 'home') history.pushState({ screen: 'home' }, '');
   });
 }
 

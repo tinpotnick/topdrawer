@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.29 (2026-12-11). Everything here is open to change.
+Status: draft 0.30 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1097,7 +1097,8 @@ Noted while writing this, deliberately not changed yet:
   better.
 - Sending and opening files are two equal buttons on the main screen,
   although they are task 4.
-- "What is due soon" (task 2) has no view of its own across spaces.
+- "What is due soon" (task 2) has no view of its own across spaces. (It
+  has now: §13.7.)
 - The device glyph is always a phone.
 - Change counts are protocol changes, not items (§10).
 
@@ -1164,10 +1165,20 @@ tablet on its side gets it too.
 - **Right**: whatever is open in the space: an item, or a prompt to choose
   one, adding, the space's menu, people and devices, adding a device. The
   list stays beside all of them.
+- **Coming up belongs to the device, not a space** (2026-12-11). A
+  space's own column shows only what is due in that space; showing other
+  spaces' dates under "Search Mine" wove in and out of the space. What is
+  due anywhere is one entry at the top of the first column, labelled with
+  the soonest ("2 days", amber or red as the item is), opening a list of
+  everything across spaces, soonest first, each saying which space. A
+  space with something due has a dot by its name. On a phone: the home
+  screen shows the current space's, another space's tab carries the dot,
+  and a line ("1 in Home") goes there. Notifications are unchanged; they
+  always covered every space.
 - **What belongs to the whole device takes everything beside the first
   column**, with the space's list put away: *This device* and what is
-  opened from it (Import, Export), Backup and its screens, and joining a
-  space.
+  opened from it (Import, Export), Backup and its screens, Coming up, and
+  joining a space.
 - **No pop-ups** (steer from Nick, 2026-12-11: "I don't like modals").
   What is a sheet rising from the bottom on a phone is, on a wide window,
   a panel that takes the right column over whatever was there, with a
