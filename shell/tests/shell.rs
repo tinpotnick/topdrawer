@@ -385,11 +385,6 @@ fn pairing_and_passing_changes() {
     assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["to_send"], 3);
     assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["waiting"], json!(["Bobbette (Phone)"]));
     carry(&mut bob, &mut bobbette, &space);
-    // Once the file is made Bob is not asked to send again, though he
-    // cannot yet know that she has it. She is not asked to send anything.
-    let bobs = bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0].clone();
-    assert_eq!((bobs["to_send"].as_u64(), bobs["unconfirmed"].as_u64()), (Some(0), Some(3)));
-    assert_eq!(bobbette.call("overview", &json!({}), NOW).unwrap()["spaces"].as_array().unwrap().iter().find(|s| s["id"] == space.as_str()).unwrap()["to_send"], 0);
     assert_eq!(bobbette.call("space", &json!({ "space": space }), NOW).unwrap()["items"].as_array().unwrap().len(), 2);
     // Bob learns she has it from her next file.
     assert_eq!(carry(&mut bobbette, &mut bob, &space)["first"], false);
@@ -397,36 +392,10 @@ fn pairing_and_passing_changes() {
     assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["waiting"], json!([]));
     assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["unconfirmed"], 0);
 
-    // Before offering a file found in Downloads, the app asks what it is.
-    let file = bob.call("send", &json!({ "space": space }), NOW).unwrap();
-    let peek = |s: &mut Shell<OsEntropy>, data: &Json| s.call("peek_file", &json!({ "data": data }), NOW).unwrap();
-    assert_eq!(peek(&mut bob, &file["data"]), json!({ "kind": "changes", "mine": true, "wanted": false }));
-    assert_eq!(peek(&mut bobbette, &file["data"]), json!({ "kind": "changes", "mine": false, "wanted": true }));
-    assert_eq!(peek(&mut bob, &json!("bm90IG91cnM="))["wanted"], false);
-
-    // She takes in file after file and sends nothing back. After the third
-    // she is asked to, so that Bob's files stop repeating what she has.
-    let hers = |s: &mut Shell<OsEntropy>| {
-        let o = s.call("overview", &json!({}), NOW).unwrap();
-        o["spaces"].as_array().unwrap().iter().find(|x| x["id"] == space.as_str()).unwrap()["owes"].clone()
-    };
-    for (n, title) in ["One", "Two", "Three"].iter().enumerate() {
-        assert_eq!(hers(&mut bobbette), Json::Null, "before file {n}");
-        add(&mut bob, &space, "note", &[("title", "text", title)]);
-        carry(&mut bob, &mut bobbette, &space);
-    }
-    assert_eq!(hers(&mut bobbette)["files"], 3);
-    // The same file again brings nothing new and is not counted.
-    carry(&mut bob, &mut bobbette, &space);
-    assert_eq!(hers(&mut bobbette)["files"], 3);
-    carry(&mut bobbette, &mut bob, &space);
-    assert_eq!(hers(&mut bobbette), Json::Null);
-    assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["unconfirmed"], 0);
-
     // All of it is still there after a restart.
     let mut bobbette = b.shell();
     bobbette.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap();
-    assert_eq!(bobbette.call("space", &json!({ "space": space }), NOW).unwrap()["items"].as_array().unwrap().len(), 5);
+    assert_eq!(bobbette.call("space", &json!({ "space": space }), NOW).unwrap()["items"].as_array().unwrap().len(), 2);
 
     // A file for a space this device is not in, and a file that is not ours.
     let (c, mut carol) = { let d = Dir::new("pair-c"); let s = d.shell(); (d, s) };
@@ -1068,4 +1037,117 @@ fn what_subscriptions_come_to() {
         { "id": subs["missed"][0]["id"], "title": "Gym", "why": "It does not say how often it is paid" },
         { "id": subs["missed"][1]["id"], "title": "Old style", "why": "The cost is not just an amount" },
     ]));
+}
+
+/// Two paired devices that have each heard from the other.
+fn paired(name: &str) -> (Dir, Dir, Shell<OsEntropy>, Shell<OsEntropy>, String) {
+    let (a, b) = (Dir::new(&format!("{name}-a")), Dir::new(&format!("{name}-b")));
+    let (mut bob, mut bobbette) = (a.shell(), b.shell());
+    let space = setup_as(&mut bob, "Bob", "Laptop");
+    setup_as(&mut bobbette, "Bobbette", "Phone");
+    pair(&mut bob, &space, &mut bobbette, None);
+    carry(&mut bobbette, &mut bob, &space);
+    carry(&mut bob, &mut bobbette, &space);
+    (a, b, bob, bobbette, space)
+}
+
+/// What the overview says about one space.
+fn space_of(shell: &mut Shell<OsEntropy>, space: &str) -> Json {
+    let overview = shell.call("overview", &json!({}), NOW).unwrap();
+    overview["spaces"].as_array().unwrap().iter().find(|s| s["id"] == space).unwrap().clone()
+}
+
+/// Found in use: after sending, the sender went on being told to send
+/// until a file came back, and the receiver was told to send too.
+#[test]
+fn sending_is_asked_for_once() {
+    let (_a, _b, mut bob, mut bobbette, space) = paired("once");
+    assert_eq!(space_of(&mut bob, &space)["to_send"], 0);
+    add(&mut bob, &space, "note", &[("title", "text", "Bins"), ("body", "text", "Tuesday")]);
+    let before = space_of(&mut bob, &space);
+    assert_eq!((before["to_send"].as_u64(), before["waiting"].clone()), (Some(3), json!(["Bobbette (Phone)"])));
+
+    // Once the file is made he is not asked again, though he cannot yet
+    // know she has it. That is still recorded, for a file that goes astray.
+    let file = bob.call("send", &json!({ "space": space }), NOW).unwrap();
+    let sent = space_of(&mut bob, &space);
+    assert_eq!((sent["to_send"].as_u64(), sent["unconfirmed"].as_u64()), (Some(0), Some(3)));
+    // It survives a restart.
+    let mut bob = _a.shell();
+    bob.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap();
+    assert_eq!(space_of(&mut bob, &space)["to_send"], 0);
+
+    // Taking it in gives her nothing of her own to send.
+    bobbette.call("open_file", &json!({ "data": file["data"] }), NOW).unwrap();
+    assert_eq!(space_of(&mut bobbette, &space)["to_send"], 0);
+
+    // A further change is asked for by itself, not with the unconfirmed three.
+    add(&mut bob, &space, "note", &[("title", "text", "Milk")]);
+    assert_eq!(space_of(&mut bob, &space)["to_send"], 2);
+    // Her reply confirms the first three; the new ones are still to send.
+    carry(&mut bobbette, &mut bob, &space);
+    let after = space_of(&mut bob, &space);
+    assert_eq!((after["to_send"].as_u64(), after["unconfirmed"].as_u64()), (Some(2), Some(2)));
+}
+
+/// A device that only ever receives never tells the sender what arrived,
+/// so the sender's files repeat everything. After three files it is asked.
+#[test]
+fn a_device_that_only_receives_is_asked_to_reply() {
+    let (_a, _b, mut bob, mut bobbette, space) = paired("reply");
+    for (n, title) in ["One", "Two", "Three"].iter().enumerate() {
+        assert_eq!(space_of(&mut bobbette, &space)["owes"], Json::Null, "before file {n}");
+        add(&mut bob, &space, "note", &[("title", "text", title)]);
+        carry(&mut bob, &mut bobbette, &space);
+    }
+    assert_eq!(space_of(&mut bobbette, &space)["owes"]["files"], 3);
+    // The same file again brings nothing new and is not counted.
+    carry(&mut bob, &mut bobbette, &space);
+    assert_eq!(space_of(&mut bobbette, &space)["owes"]["files"], 3);
+    // Any file she makes settles it, and tells him she is up to date.
+    carry(&mut bobbette, &mut bob, &space);
+    assert_eq!(space_of(&mut bobbette, &space)["owes"], Json::Null);
+    assert_eq!(space_of(&mut bob, &space)["unconfirmed"], 0);
+
+    // Many changes in one file are enough without waiting for three files.
+    for n in 0..20 {
+        add(&mut bob, &space, "note", &[("title", "text", &format!("Note {n}")), ("body", "text", "x")]);
+    }
+    carry(&mut bob, &mut bobbette, &space);
+    assert_eq!(space_of(&mut bobbette, &space)["owes"]["files"], 1);
+}
+
+/// Found in use: a computer offered to open files it had made itself, and
+/// backups. A file found in Downloads is looked at before it is offered.
+#[test]
+fn only_a_file_this_device_is_waiting_for_is_offered() {
+    let (_a, _b, mut bob, mut bobbette, space) = paired("offer");
+    let peek = |s: &mut Shell<OsEntropy>, data: &Json| s.call("peek_file", &json!({ "data": data }), NOW).unwrap();
+    add(&mut bob, &space, "note", &[("title", "text", "Bins")]);
+    let file = bob.call("send", &json!({ "space": space }), NOW).unwrap();
+    assert_eq!(peek(&mut bob, &file["data"]), json!({ "kind": "changes", "mine": true, "wanted": false }));
+    assert_eq!(peek(&mut bobbette, &file["data"]), json!({ "kind": "changes", "mine": false, "wanted": true }));
+    // Looking changes nothing: it can still be taken in afterwards.
+    assert_eq!(bobbette.call("open_file", &json!({ "data": file["data"] }), NOW).unwrap()["changes"], 2);
+
+    // A backup is never offered, even to the device that made it.
+    let words = bob.call("words_new", &json!({}), NOW).unwrap();
+    bob.call("words_set", &json!({ "words": words["words"] }), NOW).unwrap();
+    let backup = bob.call("backup", &json!({ "where": "a drawer" }), NOW).unwrap();
+    assert_eq!(peek(&mut bob, &backup["data"]), json!({ "kind": "backup", "wanted": false }));
+
+    // Nor a file from someone who is in no space here, nor one that is not ours.
+    let (_c, mut carol) = { let d = Dir::new("offer-c"); let s = d.shell(); (d, s) };
+    setup_as(&mut carol, "Carol", "Tablet");
+    assert_eq!(peek(&mut carol, &file["data"])["wanted"], false);
+    assert_eq!(peek(&mut bob, &json!("bm90IG91cnM=")), json!({ "kind": "other", "wanted": false }));
+
+    // A welcome is wanted only while a join is under way.
+    let (_d, mut dave) = { let d = Dir::new("offer-d"); let s = d.shell(); (d, s) };
+    setup_as(&mut dave, "Dave", "Phone");
+    let invite = dave.call("join_start", &json!({}), NOW).unwrap();
+    bob.call("admit_read", &json!({ "space": space, "code": invite["code"] }), NOW).unwrap();
+    let admitted = bob.call("admit", &json!({ "space": space, "code": invite["code"], "person": null }), NOW).unwrap();
+    assert_eq!(peek(&mut dave, &admitted["welcome"]), json!({ "kind": "welcome", "wanted": true }));
+    assert_eq!(peek(&mut carol, &admitted["welcome"]), json!({ "kind": "welcome", "wanted": false }));
 }
