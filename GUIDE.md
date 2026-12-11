@@ -82,7 +82,10 @@ On an Android phone, Top Drawer shows a notification when reminding starts,
 two weeks before, on the day, and a week after if nothing has been done.
 Your phone will ask you to allow notifications; say yes if you want these.
 
-On a computer, reminders show only while Top Drawer is open.
+On a computer, Top Drawer shows a notification when you open it for anything
+that has newly come due, and again as it gets closer. It cannot remind you
+while it is shut, so if a computer is the only place you use it, open it now
+and then.
 
 ## Subscriptions
 
@@ -161,8 +164,9 @@ hands, change the passwords it could see.
   *date* outside the encrypted store. The details of the item, and any
   password, are never included.
 - **Notifications.** A reminder shows the title and something like "Renews
-  in 30 days". Depending on your phone's settings, that can be read on the
-  lock screen by anyone holding the phone.
+  in 30 days". Depending on your settings, that can be read on a phone's
+  lock screen by anyone holding it, and on a computer it appears on screen
+  and may stay in the list of past notifications.
 - **Anything you copy.** While it is on the clipboard, other apps on the
   device may be able to read it. Passwords are cleared after 30 seconds;
   other details stay until you copy something else.

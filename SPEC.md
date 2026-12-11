@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.14 (2026-12-11). Everything here is open to change.
+Status: draft 0.15 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1161,7 +1161,12 @@ act.
   nothing was done. These are alarms kept by the phone, so no network is
   involved. A notification gives the item's title and "Renews in 30 days",
   never one of its details.
-- A computer reminds only while the app is open.
+- **On a computer** there is nothing to keep an alarm while the app is shut,
+  so it speaks only while open and unlocked: a desktop notification the
+  first time each thing starts reminding, again when it turns amber, and
+  again when it is overdue. What has been said is remembered by item id, not
+  by title. Reminding with the app shut would need it to start with the
+  computer and sit in the background; not built.
 
 Decided against for now (2026-12-11): a "Worth having" list of common items
 to catch cover that was never recorded. It can be reconsidered; the closing

@@ -17,6 +17,11 @@ tauri = { version = "2", features = [] }
 topdrawer-core = { path = "../../core" }
 topdrawer-shell = { path = "../../shell" }
 
+# A computer says what is due through the desktop's own notifications. The
+# phone does it with alarms of its own (RemindersPlugin.kt).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+tauri-plugin-notification = "2"
+
 # Crypto is unusably slow unoptimised.
 [profile.dev.package."*"]
 opt-level = 3

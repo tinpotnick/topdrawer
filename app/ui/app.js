@@ -26,6 +26,7 @@ const layer = document.getElementById('layer');
 let overview = null;
 let deviceLock = false;
 let phoneReminders = false;
+let desktopNotices = false;
 
 // ---- small helpers ---------------------------------------------------------
 
@@ -353,8 +354,23 @@ window.addEventListener('popstate', () => { if (overview) { motion = 'back'; ren
 const REMIND_AT_HOUR = 9;
 let remindersSet = '';
 
+/// On a computer: say what has come due since it was last said. Each thing is
+/// said once as it starts reminding, once when it turns amber and once when
+/// it is overdue. Only while the app is open and unlocked.
+async function tellDesktop() {
+  const key = (c) => `${c.id}:${c.due.level}`;
+  let told = [];
+  try { told = JSON.parse(localStorage.getItem('told') || '[]'); } catch { /* start afresh */ }
+  const fresh = overview.coming_up.filter((c) => !told.includes(key(c)));
+  if (fresh.length === 0) return;
+  for (const c of fresh.slice(0, 3)) await platform('notify', { title: c.title, body: `${dueText(c.due)} · ${c.space_name}` });
+  if (fresh.length > 3) await platform('notify', { title: 'Top Drawer', body: `${fresh.length - 3} more things are coming due.` });
+  localStorage.setItem('told', JSON.stringify(overview.coming_up.map(key)));
+}
+
 /// Tell the phone what to say, and on which mornings. Titles and dates only.
 async function setReminders() {
+  if (desktopNotices) tellDesktop().catch(() => {});
   if (!phoneReminders) return;
   try {
     const list = await call('reminders', { today: today() });
@@ -1271,6 +1287,7 @@ async function showEdit({ space, item: id, type }) {
     const has = tauri ? await platform('platform') : {};
     deviceLock = !!has.device_lock;
     phoneReminders = !!has.reminders;
+    desktopNotices = !!has.notify;
   } catch {
     deviceLock = false;
   }

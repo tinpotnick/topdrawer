@@ -74,7 +74,13 @@ mod device {
     #[tauri::command(async)]
     pub fn platform(keystore: tauri::State<'_, Keystore>) -> Res {
         let available = plugin(&keystore, "available", json!({})).is_ok_and(|r| r["available"] == true);
-        Ok(json!({ "device_lock": available, "share": true, "reminders": true }))
+        Ok(json!({ "device_lock": available, "share": true, "reminders": true, "notify": false }))
+    }
+
+    /// The phone's reminders are alarms it keeps itself; nothing to do here.
+    #[tauri::command]
+    pub fn notify(_title: String, _body: String) -> Res {
+        Ok(json!({}))
     }
 
     #[tauri::command(async)]
@@ -102,7 +108,16 @@ mod device {
     /// No keystore here yet: the store is unlocked with a passphrase.
     #[tauri::command]
     pub fn platform() -> Res {
-        Ok(json!({ "device_lock": false, "share": false, "reminders": false }))
+        Ok(json!({ "device_lock": false, "share": false, "reminders": false, "notify": true }))
+    }
+
+    /// Say something through the desktop's notifications. A title and a
+    /// date, never an item's details.
+    #[tauri::command(async)]
+    pub fn notify(app: tauri::AppHandle, title: String, body: String) -> Res {
+        use tauri_plugin_notification::NotificationExt;
+        app.notification().builder().title(title).body(body).show().map_err(|e| e.to_string())?;
+        Ok(json!({}))
     }
 
     /// A computer reminds only while the app is open.
@@ -154,7 +169,10 @@ mod device {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.plugin(tauri_plugin_notification::init());
+    builder
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("keystore")
                 .setup(|_app, _api| {
@@ -205,7 +223,8 @@ pub fn run() {
             device::device_setup,
             device::device_unlock,
             device::save_file,
-            device::set_reminders
+            device::set_reminders,
+            device::notify
         ])
         .run(tauri::generate_context!())
         .expect("error while running Top Drawer");
