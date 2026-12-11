@@ -452,9 +452,8 @@ async function showHome() {
   const where = !shared ? 'only on this device'
     : space.people === 1 ? `on your ${space.devices} devices`
     : `${count(space.people, 'person', 'people')}, ${space.devices} devices`;
-  const searching = list.items.length > 6;
 
-  const hero = h(`header.hero${searching ? '.over' : ''}`, null,
+  const hero = h('header.hero.over', null,
     h('div.tabs-line', null,
       h('div.tabs', null,
         overview.spaces.map((s) => h('button.tab', {
@@ -524,7 +523,7 @@ async function showHome() {
 
   draw(
     hero,
-    searching && h('label.find', null, icon('search', 20), search),
+    h('label.find', null, icon('search', 20), search),
     notices,
     sync,
     coming,
