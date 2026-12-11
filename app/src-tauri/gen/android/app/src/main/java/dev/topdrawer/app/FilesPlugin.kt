@@ -3,6 +3,9 @@ package dev.topdrawer.app
 import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.webkit.WebView
 import android.util.Base64
 import androidx.core.content.FileProvider
 import app.tauri.annotation.Command
@@ -19,11 +22,69 @@ class ShareArgs {
   lateinit var data: String
 }
 
-// Hands a file to the share sheet, so it can go by whatever app the person
-// picks. The file is sealed before it gets here. It waits in the app's cache
-// only until the next one is shared.
+// Files in and out. Out: hands a file to the share sheet, so it can go by
+// whatever app the person picks. The file is sealed before it gets here. It
+// waits in the app's cache only until the next one is shared.
+//
+// In: a file the app was opened with ("Open with" or "Share" in another
+// app) is read into memory and waits for the interface to take it, which it
+// does once the store is unlocked. Whether it is a Top Drawer file at all is
+// for the store to say. Nothing is written to disk.
 @TauriPlugin
 class FilesPlugin(private val activity: Activity) : Plugin(activity) {
+  private var waiting: ByteArray? = null
+  private var seen: Intent? = null
+
+  override fun load(webView: WebView) {
+    read(activity.intent)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    read(intent)
+  }
+
+  @Suppress("DEPRECATION")
+  private fun read(intent: Intent?) {
+    if (intent == null || intent === seen) return
+    val uri: Uri? = when (intent.action) {
+      Intent.ACTION_VIEW -> intent.data
+      Intent.ACTION_SEND ->
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else intent.getParcelableExtra(Intent.EXTRA_STREAM)
+      else -> null
+    }
+    seen = intent
+    if (uri == null || uri.scheme != "content") return
+    try {
+      activity.contentResolver.openInputStream(uri)?.use { stream ->
+        // One more than the most allowed, to tell "too large" from "just fits".
+        val bytes = ByteArray(LARGEST + 1)
+        var have = 0
+        while (have < bytes.size) {
+          val n = stream.read(bytes, have, bytes.size - have)
+          if (n < 0) break
+          have += n
+        }
+        if (have in 1..LARGEST) waiting = bytes.copyOf(have)
+      }
+    } catch (_: Exception) {
+      // Unreadable: as if nothing had been opened.
+    }
+  }
+
+  @Command
+  fun take(invoke: Invoke) {
+    val out = JSObject()
+    waiting?.let { out.put("data", Base64.encodeToString(it, Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING)) }
+    waiting = null
+    invoke.resolve(out)
+  }
+
+  companion object {
+    // A sync file with a kept backup inside can be large; this is far more.
+    const val LARGEST = 16 * 1024 * 1024
+  }
+
   @Command
   fun share(invoke: Invoke) {
     try {

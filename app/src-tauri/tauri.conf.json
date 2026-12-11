@@ -23,6 +23,9 @@
   },
   "bundle": {
     "active": true,
+    "fileAssociations": [
+      { "ext": ["topdrawer"], "name": "Top Drawer file", "mimeType": "application/x-topdrawer", "role": "Editor" }
+    ],
     "targets": "all",
     "icon": [
       "icons/32x32.png",

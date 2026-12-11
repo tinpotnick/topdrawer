@@ -25,11 +25,11 @@ backups held by the other members; an encrypted local store.
 **Not ready for real secrets.** The cryptographic design has had no
 independent review (see SPEC.md §7.7 and §10).
 
-The app is at step 2 of 4. It keeps spaces and items behind the device's
-own lock, lets another person or device into a space, and makes and opens
-sync files by hand. It cannot yet read a code with the camera (codes are
-pasted), be chosen under *Open with*, or back up; the command-line tool
-can back up.
+The app keeps spaces and items behind the device's own lock, lets another
+person or device into a space, makes and opens sync files (by hand or under
+*Open with*), reminds about renewals, and backs up and restores. It cannot
+yet read a code with the camera (codes are pasted), and has not been tried
+on a real phone.
 
 ## Try it
 

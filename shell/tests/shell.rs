@@ -606,3 +606,125 @@ fn what_the_phone_is_told_to_say() {
     shell.call("close_item", &json!({ "space": space, "item": car, "today": TODAY }), NOW).unwrap();
     assert_eq!(shell.call("reminders", &json!({ "today": TODAY }), NOW).unwrap(), json!([]));
 }
+
+#[test]
+fn backing_up_and_restoring() {
+    let (a, b) = (Dir::new("backup-a"), Dir::new("backup-b"));
+    let (mut bob, mut fresh) = (a.shell(), b.shell());
+    let mine = setup(&mut bob);
+    let home = text(&bob.call("new_space", &json!({ "name": "Home" }), NOW).unwrap());
+    add(&mut bob, &mine, "login", &[("title", "text", "Bank"), ("password", "secret", "hunter2-hunter2")]);
+    add(&mut bob, &home, "policy", &[("title", "text", "Car insurance"), ("renewal", "date", "2027-01-20")]);
+
+    // No backup without words, and the words are not kept until written down.
+    assert!(bob.call("backup", &json!({}), NOW).unwrap_err().contains("recovery words"));
+    let status = bob.call("overview", &json!({}), NOW).unwrap()["backup"].clone();
+    assert_eq!(status["words"], false);
+    assert!(status["behind"].as_u64().unwrap() > 0);
+    let shown = bob.call("words_new", &json!({}), NOW).unwrap();
+    let words = text(&shown["words"]);
+    assert_eq!(words.split(' ').count(), 5);
+    assert!(shown["qr"].as_array().unwrap().len() > 20);
+    assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["backup"]["words"], false);
+    assert!(bob.call("words_set", &json!({ "words": "correct horse battery staple zzzz" }), NOW).unwrap_err().contains("not a word"));
+    bob.call("words_set", &json!({ "words": words }), NOW).unwrap();
+    // Case and spacing do not matter when checking them.
+    bob.call("words_check", &json!({ "words": format!("  {}  ", words.to_uppercase()) }), NOW).unwrap();
+    assert!(bob.call("words_check", &json!({ "words": "abacus abdomen abdominal abide abiding" }), NOW).unwrap_err().contains("not this device"));
+
+    // One file for everything; the device remembers when and where.
+    let made = bob.call("backup", &json!({ "where": "the USB stick" }), NOW + 5).unwrap();
+    assert_eq!(made["spaces"], 2);
+    let status = bob.call("overview", &json!({}), NOW).unwrap()["backup"].clone();
+    assert_eq!(status, json!({ "words": true, "made": NOW + 5, "where": "the USB stick", "behind": 0 }));
+    add(&mut bob, &home, "note", &[("title", "text", "Later")]);
+    assert!(bob.call("overview", &json!({}), NOW).unwrap()["backup"]["behind"].as_u64().unwrap() > 0);
+    // It survives a lock.
+    bob.call("lock", &json!({}), NOW).unwrap();
+    bob.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap();
+    assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["backup"]["where"], "the USB stick");
+
+    // Opened like any file, it says it is a backup and asks for the words.
+    setup_as(&mut fresh, "Bob", "New phone");
+    assert_eq!(fresh.call("open_file", &json!({ "data": made["data"] }), NOW).unwrap(), json!({ "kind": "backup" }));
+    let wrong = json!({ "data": made["data"], "words": "abacus abdomen abdominal abide abiding" });
+    assert!(fresh.call("restore_read", &wrong, NOW).unwrap_err().contains("not the words"));
+    let found = fresh.call("restore_read", &json!({ "data": made["data"], "words": words }), NOW).unwrap();
+    let names: Vec<&str> = found.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Mine", "Home"]);
+    assert_eq!(found[0]["here"], false);
+    assert!(!made["data"].as_str().unwrap().contains("Home"));
+
+    // Each comes back as a new space, named as it was, with its contents.
+    let ids: Vec<Json> = found.as_array().unwrap().iter().map(|s| s["id"].clone()).collect();
+    assert!(fresh.call("restore", &json!({ "data": made["data"], "words": words, "spaces": [] }), NOW).unwrap_err().contains("at least one"));
+    let back = fresh.call("restore", &json!({ "data": made["data"], "words": words, "spaces": ids }), NOW + 10).unwrap();
+    let overview = fresh.call("overview", &json!({ "today": TODAY }), NOW).unwrap();
+    let spaces: Vec<&str> = overview["spaces"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    // The new device's own empty "Mine" has made way for the one restored.
+    assert_eq!(spaces, ["Mine", "Home"]);
+    assert_ne!(back[1], json!(home), "a restored space is a new space");
+    // Restored again, they sit beside the ones now in use.
+    add(&mut fresh, back[0].as_str().unwrap(), "note", &[("title", "text", "Since")]);
+    fresh.call("restore", &json!({ "data": made["data"], "words": words, "spaces": [ids[0]] }), NOW + 11).unwrap();
+    let again = fresh.call("overview", &json!({}), NOW).unwrap();
+    assert_eq!(again["spaces"][2]["name"], "Mine (restored)");
+    let list = fresh.call("space", &json!({ "space": back[1], "today": TODAY }), NOW).unwrap();
+    assert_eq!(list["items"][0]["title"], "Car insurance");
+    let bank = fresh.call("space", &json!({ "space": back[0], "today": TODAY }), NOW).unwrap()["items"][0]["id"].clone();
+    assert_eq!(fresh.call("reveal", &json!({ "space": back[0], "item": bank, "field": "password" }), NOW).unwrap(), "hunter2-hunter2");
+    // The same words now protect the new device's backups.
+    assert_eq!(overview["backup"]["words"], true);
+    fresh.call("words_check", &json!({ "words": words }), NOW).unwrap();
+}
+
+#[test]
+fn a_backup_kept_by_the_other_person() {
+    let (a, b) = (Dir::new("keep-a"), Dir::new("keep-b"));
+    let (mut bob, mut bobbette) = (a.shell(), b.shell());
+    let mine = setup_as(&mut bob, "Bob", "Laptop");
+    setup_as(&mut bobbette, "Bobbette", "Phone");
+    let home = text(&bob.call("new_space", &json!({ "name": "Home" }), NOW).unwrap());
+    add(&mut bob, &mine, "note", &[("title", "text", "Private thing")]);
+    assert!(bob.call("keep", &json!({ "space": home }), NOW).unwrap_err().contains("recovery words"));
+    let words = text(&bob.call("words_new", &json!({}), NOW).unwrap()["words"]);
+    bob.call("words_set", &json!({ "words": words }), NOW).unwrap();
+    assert!(bob.call("keep", &json!({ "space": home }), NOW).unwrap_err().contains("Nobody else"));
+    pair(&mut bob, &home, &mut bobbette, None);
+    carry(&mut bobbette, &mut bob, &home);
+
+    // Bob's private space goes into Home for Bobbette's phone to hold.
+    assert_eq!(bob.call("keep", &json!({ "space": home }), NOW + 1).unwrap(), 1);
+    let kept = bob.call("kept", &json!({ "space": home }), NOW).unwrap();
+    assert_eq!(kept[0]["label"], "Mine");
+    assert_eq!(kept[0]["mine"], true);
+    assert_eq!((kept[0]["held"].as_u64(), kept[0]["waiting"].as_u64()), (Some(0), Some(1)));
+    carry(&mut bob, &mut bobbette, &home);
+    carry(&mut bobbette, &mut bob, &home);
+    let kept = bob.call("kept", &json!({ "space": home }), NOW).unwrap();
+    assert_eq!((kept[0]["held"].as_u64(), kept[0]["waiting"].as_u64()), (Some(1), Some(0)));
+
+    // She can hand it back, cannot read it, and it restores with his words.
+    let hers = bobbette.call("kept", &json!({ "space": home }), NOW).unwrap();
+    assert_eq!(hers[0]["mine"], false);
+    assert_eq!(hers[0]["by"]["person"], "Bob");
+    let file = bobbette.call("kept_file", &json!({ "space": home, "of": hers[0]["of"], "by": hers[0]["by_id"] }), NOW).unwrap();
+    let found = bobbette.call("restore_read", &json!({ "data": file["data"], "words": words }), NOW).unwrap();
+    assert_eq!(found[0]["id"], json!(mine));
+    assert!(found[0]["name"].is_null(), "a single backup does not carry its name");
+    let back = bobbette.call("restore", &json!({ "data": file["data"], "words": words, "spaces": [mine] }), NOW).unwrap();
+    let list = bobbette.call("space", &json!({ "space": back[0], "today": TODAY }), NOW).unwrap();
+    assert_eq!(list["items"][0]["title"], "Private thing");
+
+    // Taken back, it goes.
+    bob.call("withdraw", &json!({ "space": home, "of": mine }), NOW + 2).unwrap();
+    assert_eq!(bob.call("kept", &json!({ "space": home }), NOW).unwrap(), json!([]));
+
+    // A device can take its copy of a space away, but not its last one.
+    bobbette.call("forget_space", &json!({ "space": home }), NOW).unwrap();
+    assert!(bobbette.call("forget_space", &json!({ "space": home }), NOW).is_err());
+    let left = bobbette.call("overview", &json!({}), NOW).unwrap();
+    assert!(left["spaces"].as_array().unwrap().iter().all(|s| s["id"] != json!(home)));
+    bobbette.call("lock", &json!({}), NOW).unwrap();
+    bobbette.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap();
+}

@@ -168,7 +168,12 @@ fn send(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut imp
 fn open_file(args: &Json, open: &mut Open, store: &Store, entropy: &mut impl Entropy) -> Res<Json> {
     const NOT_OURS: &str = "That is not a Top Drawer file.";
     let data = args.get("data").and_then(Json::as_str).ok_or(NOT_OURS)?;
-    let bytes = b64_decode(data).and_then(|b| wire::from_any(&b)).ok_or(NOT_OURS)?;
+    let raw = b64_decode(data).ok_or(NOT_OURS)?;
+    if crate::backup::is_backup(&raw) {
+        // Opening one needs the recovery words; the interface asks for them.
+        return Ok(json!({ "kind": "backup" }));
+    }
+    let bytes = wire::from_any(&raw).ok_or(NOT_OURS)?;
     match wire::kind(&bytes) {
         Some(Kind::Welcome) => {
             let pending = open
@@ -286,7 +291,7 @@ fn members_view(space: &Replica, name: &str) -> Json {
 /// A QR code as rows of `1` (dark) and `0`, without the quiet border.
 /// Lowest error correction: it is read off a clean screen, and fewer,
 /// larger squares are easier for a camera.
-fn qr(text: &str) -> Json {
+pub(crate) fn qr(text: &str) -> Json {
     use qrcode::{Color, EcLevel, QrCode};
     let Ok(code) = QrCode::with_error_correction_level(text.as_bytes(), EcLevel::L) else { return Json::Null };
     let rows: Vec<String> = code

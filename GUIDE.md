@@ -133,9 +133,55 @@ Changes do not travel by themselves. When a shared space says it has changes
 to send, press **Send** and pass the file on by message, email or a shared
 folder. The other person presses **Open a file someone sent**.
 
+On a phone there is a shorter way: tap the file in the message, choose
+**Open with**, then **Top Drawer**. On a computer, opening the file from
+your files does the same if Top Drawer is not already running.
+
 It does not matter which way round or how often you do this, and nothing is
 lost if you both change things before swapping files. If you both changed
 the same detail, Top Drawer keeps both and marks it for you to check.
+
+## Backup
+
+A backup is one file with everything on this device in it. If the device is
+lost or broken, the backup is how you get it all back. If everything you
+have is shared with someone, their device is already a spare copy; a backup
+matters most for what is on your device alone.
+
+Open **⋯**, then **Backup**.
+
+1. **Get your recovery words.** Top Drawer picks five words and shows them
+   once. Write them on paper, in order, then type them back to prove the
+   paper can be read. Top Drawer does not keep the words. Without them the
+   backup cannot be opened by anyone, you included.
+2. **Make a backup.** Say where you will keep it, such as "the blue memory
+   stick", so you can find it later. On a phone you then choose where to
+   send the file; on a computer it goes to your Downloads folder.
+3. Make a new one now and then. Top Drawer tells you when the last one has
+   fallen behind.
+
+**Emergency sheet.** One page with your words and where the backup is, to
+keep with the passports. Print it from a computer, or copy it by hand from
+a phone. Keep the sheet and the backup file in different places: together
+they open everything.
+
+**A copy kept by someone you share with.** If you have a space of your own
+and also share a space with someone, you can ask for a locked copy of your
+own space to be kept on their devices. They cannot open it. If your device
+is lost, they hand the file back to you from their Backup page.
+
+**Getting things back.** On a new device, set up Top Drawer, open **⋯**,
+**Backup**, **I have a backup to bring back**, open the file and type the
+five words. Each space comes back with everything in it, but on this device
+alone: add the people you shared it with again. If the other person still
+has the space, it is better to join theirs, which is more up to date than
+any backup.
+
+## Taking a space off a device
+
+Open **⋯**, then **Take off this device**. The space and everything in it
+goes from this device only. If nobody else has the space and you have no
+backup, it is gone for good.
 
 ## If a device is lost
 
@@ -174,6 +220,16 @@ hands, change the passwords it could see.
   you sent cannot read it, but can see its size, when it was sent, and that
   it is a Top Drawer file. Files for the same space can be told to belong
   together.
+- **A backup file is only as safe as your recovery words.** Anyone who has
+  both the file and the words can read everything. Someone holding only the
+  file cannot read it, but can see its size, when it was made, and how many
+  spaces it holds, and can go on guessing at the words for as long as they
+  like; five random words makes that impractical.
+- **The emergency sheet is plain paper.** Anyone who reads it has your
+  words. While it is on screen or being printed, so does anyone looking,
+  and a printer may keep a copy of what it printed.
+- **A file you open with Top Drawer** is read by Top Drawer whatever it is.
+  If it is not a Top Drawer file it is refused and nothing is kept.
 - **A device that is unlocked and open.** Anyone holding it can read what is
   on screen.
 
@@ -183,14 +239,15 @@ hands, change the passwords it could see.
   on that phone can no longer be opened and what it held is lost from that
   phone. Another device in the space still has it.
 - There is no "forgot my passphrase". Nobody else holds a key.
+- There is no "forgot my recovery words" either. If the paper is lost,
+  choose **Get new words** on the Backup page and make a new backup. The
+  backups made with the old words stay locked for good.
 - A device you remove from a space keeps what it had already received.
 
 ## Not built yet
 
 - Scanning codes with the camera.
-- Opening a Top Drawer file straight from a message ("Open with").
-- Backups, restoring from a backup, and a printed emergency sheet. Until
-  these exist, a second device in the space is your only spare copy.
+- Scanning the code on the emergency sheet; for now the words are typed.
 - Attachments such as a scan of a document.
 - A total of what your subscriptions cost.
 - iPhone.

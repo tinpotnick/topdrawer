@@ -60,6 +60,13 @@ mod device {
         Ok(json!({}))
     }
 
+    /// A file the app was opened with, from a message or a file manager:
+    /// given once, then forgotten.
+    #[tauri::command(async)]
+    pub fn take_file(files: tauri::State<'_, Files>) -> Res {
+        files.0.run_mobile_plugin::<Json>("take", json!({})).map_err(|e| e.to_string())
+    }
+
     fn plugin(keystore: &Keystore, command: &str, args: Json) -> Res {
         keystore.0.run_mobile_plugin::<Json>(command, args).map_err(|e| match e {
             tauri::plugin::mobile::PluginInvokeError::InvokeRejected(r) => r.message.unwrap_or_else(|| "The device keystore refused.".into()),
@@ -118,6 +125,29 @@ mod device {
         use tauri_plugin_notification::NotificationExt;
         app.notification().builder().title(title).body(body).show().map_err(|e| e.to_string())?;
         Ok(json!({}))
+    }
+
+    /// A file the app was started with, by opening it from a file manager.
+    pub struct Launched(pub Mutex<Option<Vec<u8>>>);
+
+    pub fn launched() -> Launched {
+        const LARGEST: u64 = 64 * 1024 * 1024;
+        let file = std::env::args_os()
+            .nth(1)
+            .map(std::path::PathBuf::from)
+            .filter(|path| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= LARGEST))
+            .and_then(|path| std::fs::read(path).ok());
+        Launched(Mutex::new(file))
+    }
+
+    /// Given once, then forgotten.
+    #[tauri::command]
+    pub fn take_file(launched: tauri::State<'_, Launched>) -> Res {
+        let file = launched.0.lock().ok().and_then(|mut f| f.take());
+        Ok(match file {
+            Some(bytes) => json!({ "data": topdrawer_core::crypto::b64_encode(&bytes) }),
+            None => json!({}),
+        })
     }
 
     /// A computer reminds only while the app is open.
@@ -215,6 +245,8 @@ pub fn run() {
             #[cfg(debug_assertions)]
             let dir = std::env::var_os("TOPDRAWER_DIR").map_or(dir, Into::into);
             app.manage(App(Mutex::new(Shell::new(&dir, OsEntropy))));
+            #[cfg(not(target_os = "android"))]
+            app.manage(device::launched());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -223,6 +255,7 @@ pub fn run() {
             device::device_setup,
             device::device_unlock,
             device::save_file,
+            device::take_file,
             device::set_reminders,
             device::notify
         ])

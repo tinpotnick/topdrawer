@@ -52,6 +52,10 @@ pub struct Profile {
     /// A space this device is part way through joining.
     #[serde(default)]
     pub joining: Option<PendingJoin>,
+    /// The key this device's backups are made with, derived from the
+    /// recovery words when they were shown. The words are not kept.
+    #[serde(default)]
+    pub backup_key: Option<Key>,
 }
 
 /// Between showing an invite and opening the welcome (SPEC.md §7.4).
@@ -163,6 +167,11 @@ impl Store {
     pub fn save_space(&self, key: &Key, replica: &Replica, entropy: &mut impl Entropy) -> Result<(), String> {
         let sealed = vault::seal(vault::STORE, b"", key, &replica.save(), entropy);
         self.write(&space_file(replica.space()), &sealed)
+    }
+
+    /// Take a space off this device.
+    pub fn delete_space(&self, id: SpaceId) -> Result<(), String> {
+        fs::remove_file(self.dir.join(space_file(id))).map_err(|e| format!("The space could not be removed: {e}."))
     }
 
     fn open(&self, name: &str, key: &Key) -> Result<Vec<u8>, String> {

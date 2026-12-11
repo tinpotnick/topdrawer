@@ -5,6 +5,7 @@
 //! store key stay on this side; secret field values cross only when the
 //! interface asks for one by name.
 
+mod backup;
 mod cover;
 mod people;
 mod store;
@@ -150,6 +151,7 @@ impl<E: Entropy> Shell<E> {
             device,
             spaces: vec![SpaceEntry { id: replica.space(), name: text(args, "space")? }],
             joining: None,
+            backup_key: None,
         };
         // The profile goes last: until it exists the device counts as new.
         self.store.save_space(&key, &replica, &mut self.entropy)?;
@@ -295,8 +297,28 @@ impl<E: Entropy> Shell<E> {
                 store.save_profile(&open.key, &open.profile, entropy)?;
                 Ok(Json::Null)
             }
-            other => people::call(other, args, now, open, store, entropy)
-                .unwrap_or_else(|| Err(format!("Unknown command \"{other}\"."))),
+            // Take this device's copy of a space away. A removed device is
+            // never told it was removed (it can no longer read what the
+            // others send), so this cannot wait for it to find out. The
+            // others are not told either: to them this device is still in
+            // the space until one of them removes it.
+            "forget_space" => {
+                let id: SpaceId = id_of(args, "space")?;
+                open.space(args)?;
+                if open.profile.spaces.len() < 2 {
+                    return Err("This is the only space on this device.".into());
+                }
+                open.profile.spaces.retain(|s| s.id != id);
+                store.save_profile(&open.key, &open.profile, entropy)?;
+                open.spaces.remove(&id);
+                store.delete_space(id)?;
+                Ok(Json::Null)
+            }
+            other => match people::call(other, args, now, open, store, entropy) {
+                Some(done) => done,
+                None => backup::call(other, args, now, open, store, entropy)
+                    .unwrap_or_else(|| Err(format!("Unknown command \"{other}\"."))),
+            },
         }
     }
 }
@@ -358,6 +380,7 @@ impl Open {
             "coming_up": coming.into_iter().map(|c| c.2).collect::<Vec<_>>(),
             "templates": TEMPLATES,
             "joining": people::join_view(self),
+            "backup": backup::status(self),
         })
     }
 }

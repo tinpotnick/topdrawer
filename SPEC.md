@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.15 (2026-12-11). Everything here is open to change.
+Status: draft 0.16 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -700,7 +700,7 @@ copy. No new cryptography: it is the 8.2 file, which the holders cannot read.
   this does not.
 - By hand works too: share the backup file to anyone like any other file.
 
-### 8.4 Emergency sheet (proposed, not built)
+### 8.4 Emergency sheet
 
 A page to print and keep with the passports: the recovery phrase as words and
 as a QR code, the space name, the date, and where the backup file is kept
@@ -711,6 +711,47 @@ It is one more thing that must not be lost or seen, and that is the point: one
 piece of paper to guard is easier than remembering a phrase used once in ten
 years. The app only ever shows or prints it on request, behind the unlock, and
 never includes it in a bundle or a backup.
+
+### 8.5 As built in the app
+
+The core is as §8.2 and §8.3 describe: one backup file per space. The app
+puts a simpler face on it, because "which space did I back up?" is a
+question nobody should have to answer.
+
+- **One set of words per device**, not per space. They are made when the
+  person first opens *Backup*, shown once, and typed back before they are
+  put to use. The key derived from them is kept in the device's sealed
+  profile; the words are not kept anywhere.
+- **One file holds every space on the device.** It is the core's backup
+  files end to end (`TDA1`, a count, then each file with its length), led
+  by the device's names for its spaces sealed under the same key (`TDN1`).
+  A single core backup file is accepted wherever this is.
+- **New words** can be had at any time, for when the paper is lost. Later
+  backups use them; earlier files still need the old ones.
+- **Restore** asks for the file, then the words, then which spaces to bring
+  back. Each returns as a new space (§8.2). On a newly set-up device the
+  empty first space makes way for a restored one of the same name.
+- **Kept copies (§8.3)** are offered for spaces that are on this device
+  alone, into any shared space. Making a backup renews the copies already
+  kept. A holder can hand a copy back as a file.
+- **The emergency sheet** needs the words typed in, since they are not
+  kept. It prints from a computer; on a phone it is shown to copy by hand.
+  The QR code on it is for the day codes can be scanned (§9); until then
+  the words are typed.
+- **Nagging**: the home screen says so when something is on this device
+  alone and there is no backup, or the backup is ten or more changes
+  behind. Nothing is said while everything is shared, since the other
+  devices are the spare copy (§8.1).
+- **Opening a file the app is handed.** On Android the app offers itself
+  for files of type `application/octet-stream` and
+  `application/x-topdrawer`, under both *Open with* and *Share*; on a
+  computer it takes a file named on its command line, which is what a file
+  manager does. The file is read into memory and waits for the unlock. Sync
+  files, welcomes and backups all arrive this way. Not tested on a real
+  phone: which type each messaging app reports.
+- **Taking a space off a device.** A removed device is never told (§7.5),
+  so it cannot wait to find out: any space but the last can be taken off
+  the device it is on. The others are not told.
 
 ## 9. Platform and "zero hosting" reality check
 
@@ -816,14 +857,14 @@ is left is the app, and these gaps:
 - No independent review (§7.7). Nothing here should hold real secrets yet.
 - The app is at step 2 of 4: spaces and items behind the device's lock
   (§4.4), pairing, the people and devices screen, removing a device, and
-  sync files out and in by hand (§9). Still to come, in order: reading
-  codes with the camera; *Open with* and receiving a shared file; backup,
-  restore and the emergency sheet.
+  sync files out and in by hand (§9), *Open with*, and backup, restore,
+  kept copies and the emergency sheet (§8.5). Still to come: reading codes
+  with the camera, and testing on a real phone.
 - Codes are pasted, not scanned (§9).
 - The count of changes waiting to be sent is in protocol changes, not
   items: a new note with a title and a body is three.
-- A device that has been removed keeps a dead copy of the space, with no
-  way yet to take it off the device.
+- A computer that is already running does not take a second file opened
+  from the file manager; it starts a second copy of the app instead.
 - The Android unlock was tested on an emulator running Android 16 with a
   PIN. Not yet tested: a real phone, a real fingerprint, and the path for
   Android 10 and earlier.

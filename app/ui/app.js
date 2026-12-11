@@ -226,7 +226,7 @@ async function sendFile(name, data) {
   return done.name ? `Saved as ${done.name} in ${done.place}.` : null;
 }
 
-/// Ask for a file and give its bytes to the store.
+/// Ask for a file; gives its bytes as text, or null if none was chosen.
 function pickFile() {
   return new Promise((resolve, reject) => {
     const picker = h('input', { type: 'file' });
@@ -235,7 +235,7 @@ function pickFile() {
         const file = picker.files[0];
         if (!file) return resolve(null);
         if (file.size > 64 * 1024 * 1024) throw 'That file is too large to be a Top Drawer file.';
-        resolve(await call('open_file', { data: toB64(new Uint8Array(await file.arrayBuffer())) }));
+        resolve(toB64(new Uint8Array(await file.arrayBuffer())));
       } catch (err) {
         reject(err);
       }
@@ -321,7 +321,10 @@ function drawFlow(top, ...parts) {
 //
 // Each screen is a history entry, so the system back button and gesture work.
 
-const screens = { home: showHome, item: showItem, edit: showEdit, renew: showRenew, members: showMembers, admit: showAdmit, join: showJoin };
+const screens = {
+  home: showHome, item: showItem, edit: showEdit, renew: showRenew, members: showMembers, admit: showAdmit, join: showJoin,
+  backup: showBackup, words: showWords, paper: showPaper, restore: showRestore,
+};
 
 function go(screen, params = {}, replace = false) {
   const state = { screen, ...params };
@@ -338,7 +341,12 @@ async function render() {
     overview = await call('overview', { today: today() });
     setHue(state.space || (state.screen === 'home' ? currentSpace().id : null));
     setReminders();
+    // Words and backup files are dropped as soon as their screens are left.
+    if (state.screen !== 'words') newWords = null;
+    if (state.screen !== 'paper') paper = null;
+    if (state.screen !== 'restore') restoring = null;
     await screens[state.screen](state);
+    checkInbox();
   } catch (err) {
     if (String(err).includes('locked')) return start();
     if (state.screen !== 'home') return go('home', {}, true);
@@ -479,6 +487,8 @@ let idleTimer;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();
   else if (hiddenAt && Date.now() - hiddenAt > LOCK_AFTER_HIDDEN_MS) lock();
+  // Coming back may be because a file was opened with the app.
+  if (!document.hidden) { inboxDue = true; checkInbox(); }
 });
 function touched() {
   clearTimeout(idleTimer);
@@ -529,6 +539,14 @@ async function showHome() {
       h('span.text', null, h('strong', null, 'This device was removed from this space'),
         h('span', null, 'It keeps what it already had. Nothing new will arrive, and changes made here go nowhere.'))),
   ];
+  const b = overview.backup;
+  const atRisk = overview.spaces.some((s) => s.devices === 1 && s.items > 0);
+  if (atRisk && (!b.made || b.behind >= 10)) {
+    notices.push(h('button.nudge', { onclick: () => go('backup') }, glyph('drawer'),
+      h('span.text', null, h('strong', null, b.made ? `Backup is ${count(b.behind, 'change')} behind` : 'Nothing here is backed up'),
+        h('span', null, b.made ? 'Make a new one when you have a minute.' : 'If this device is lost, what is only on it is lost too.')),
+      h('span.go', null, b.made ? 'Backup' : 'Set up')));
+  }
   const sync = shared && space.member && h('div.nudge', null, glyph('send'),
     h('div.text', null,
       h('strong', null, space.to_send > 0 ? `${count(space.to_send, 'change')} to send` : 'Nothing new to send'),
@@ -636,8 +654,27 @@ function spaceMenu(space) {
         onclick: () => nameSheet('Rename space', space.name, 'Save', (name) => call('rename_space', { space: space.id, name })),
       }, glyph('note'),
         h('span.text', null, h('div.title', null, 'Rename'),
-          h('div.sub.wrap', null, 'The name is yours alone. Others can call the space what they like.')))),
+          h('div.sub.wrap', null, 'The name is yours alone. Others can call the space what they like.'))),
+      h('button.row', { onclick: () => go('backup') }, glyph('drawer'),
+        h('span.text', null, h('div.title', null, 'Backup'),
+          h('div.sub.wrap', null, 'One file with everything on this device, in case it is lost.'))),
+      overview.spaces.length > 1 && h('button.row', { onclick: () => forgetSpace(space) }, glyph('other'),
+        h('span.text', null, h('div.title', null, 'Take off this device'),
+          h('div.sub.wrap', null, 'Removes this device’s copy of the space.')))),
     h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
+}
+
+function forgetSpace(space) {
+  const message = space.devices > 1 && space.member
+    ? `Everything in ${space.name} goes from this device. The other devices keep theirs, and still count this one as in the space until someone removes it under “People and devices”.`
+    : space.member
+      ? `${space.name} is on this device alone. Everything in it will be gone for good, unless you have a backup.`
+      : `This device was removed from ${space.name}. Its old copy goes from this device.`;
+  confirmSheet(`Take ${space.name} off this device?`, message, 'Take it off', async () => {
+    await call('forget_space', { space: space.id });
+    localStorage.removeItem('space');
+    render();
+  });
 }
 
 // ---- files between devices -------------------------------------------------
@@ -661,16 +698,37 @@ function whoFrom(by) {
   return by ? (by.you ? 'this device' : `${by.person} (${by.device})`) : 'someone';
 }
 
-/// Open a file from another device and say what it did.
+/// Choose a file and open it.
 async function openFile() {
-  let got;
   try {
-    got = await pickFile();
+    const data = await pickFile();
+    if (data) await takeIn(data);
   } catch (err) {
     sheet('That file could not be opened', h('p', null, String(err)), h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
-    return;
   }
-  if (!got) return;
+}
+
+/// A file the app was opened with, from a message or a file manager. It
+/// waits until the store is unlocked.
+let inboxDue = true;
+async function checkInbox() {
+  if (!tauri || !overview || !inboxDue) return;
+  inboxDue = false;
+  try {
+    const got = await platform('take_file');
+    if (got.data) await takeIn(got.data);
+  } catch (err) {
+    sheet('That file could not be opened', h('p', null, String(err)), h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
+  }
+}
+
+/// Open a file from another device, or a backup, and say what it did.
+async function takeIn(data) {
+  const got = await call('open_file', { data });
+  if (got.kind === 'backup') {
+    restoring = { data };
+    return go('restore', {}, history.state?.screen === 'restore');
+  }
   localStorage.setItem('space', got.space);
   history.replaceState({ screen: 'home' }, '');
   await render();
@@ -691,6 +749,254 @@ async function openFile() {
     got.waiting > 0 && `${count(got.waiting, 'change')} cannot be used until an earlier file arrives.`,
   ];
   sheet(got.name, lines.filter(Boolean).map((l) => h('p', null, l)), h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
+}
+
+// ---- backup, and getting it back (SPEC.md §8) -------------------------------
+
+// Held only while their screens are open, and never in the history.
+let newWords = null;   // { words, qr } just made, not yet in use
+let paper = null;      // { words, qr } for the emergency sheet
+let restoring = null;  // { data, words, found }
+
+function plainBar(title) {
+  return h('header.bar.no-print', null,
+    h('button.icon-btn', { 'aria-label': 'Back', onclick: () => history.back() }, icon('back')),
+    title && h('span.title.grow', null, title));
+}
+
+function wordList(words) {
+  return h('ol.words', null, words.split(' ').map((w) => h('li', null, w)));
+}
+
+function wordsEntry(action, work) {
+  const [field, words] = input('Recovery words', { long: true, placeholder: 'five words, with spaces between', autocapitalize: 'off', autocomplete: 'off', spellcheck: false });
+  const errorLine = h('p.error');
+  const form = h('form', null, field, errorLine, h('button.btn.primary.wide', { type: 'submit' }, action));
+  submit(form, errorLine, () => work(words.value));
+  return form;
+}
+
+function backupState() {
+  const b = overview.backup;
+  if (!b.made) return { title: 'No backup yet', line: 'If this device is lost or broken, a backup is how you get everything back.' };
+  const where = b.where ? ` · ${b.where}` : '';
+  return {
+    title: b.behind === 0 ? 'Backup is up to date' : `Backup is ${count(b.behind, 'change')} behind`,
+    line: `Last made ${showDate(new Date(b.made).toISOString().slice(0, 10))}${where}`,
+  };
+}
+
+async function showBackup() {
+  const b = overview.backup;
+  if (!b.words) {
+    draw(plainBar(),
+      h('h1', null, 'Backup'),
+      h('p.lead', null, 'A backup is one file with everything on this device in it. Keep it anywhere: a memory stick, an email to yourself, a friend.'),
+      h('div.flow', null,
+        h('p', null, 'The file is locked with five words that Top Drawer picks for you. Nobody can open it without them, and neither can you. You write them down once and keep the paper somewhere safe.'),
+        h('button.btn.primary.wide', { onclick: () => go('words') }, 'Get my recovery words'),
+        h('button.btn.wide.quiet', { onclick: () => go('restore') }, 'I have a backup to bring back')));
+    return;
+  }
+
+  const state = backupState();
+  const shared = overview.spaces.filter((s) => s.member && s.devices > 1);
+  const alone = overview.spaces.filter((s) => s.devices === 1);
+  const kept = [];
+  for (const s of shared) for (const k of await call('kept', { space: s.id })) kept.push({ ...k, holder: s });
+
+  const keep = (holder) => confirmSheet(`Keep a copy with the others in ${holder.name}?`,
+    `A locked copy of ${alone.map((s) => s.name).join(' and ')} goes to their devices with your next file. They can see that it is there and how big it is, but cannot open it. If this device is lost, ask one of them to hand it back.`,
+    'Keep a copy', async () => { await call('keep', { space: holder.id }); toast('It goes with your next file'); render(); });
+  keep.label = 'Keep a copy';
+
+  const handBack = async (k) => {
+    try {
+      const file = await call('kept_file', { space: k.holder.id, of: k.of, by: k.by_id });
+      const said = await sendFile(`backup-${stamp()}.topdrawer`, file.data);
+      if (said) toast(said);
+    } catch (err) { toast(String(err)); }
+  };
+
+  draw(plainBar(),
+    h('h1', null, 'Backup'),
+    h(`div.nudge${b.made && b.behind === 0 ? '' : '.warn'}`, null, glyph('drawer'),
+      h('div.text', null, h('strong', null, state.title), h('span', null, state.line)),
+      h('button.go', { onclick: makeBackup }, 'Make one')),
+    h('section.section', null,
+      h('h2', null, 'Your recovery words'),
+      h('div.card', null,
+        h('button.row', { onclick: () => go('paper') }, glyph('note'),
+          h('span.text', null, h('div.title', null, 'Emergency sheet'),
+            h('div.sub.wrap', null, 'One page to keep with the passports: the words, and where the backup is.'))),
+        h('button.row', { onclick: checkWords }, glyph('lock'),
+          h('span.text', null, h('div.title', null, 'Check my words'),
+            h('div.sub.wrap', null, 'Type them in to make sure what you wrote down is right.'))),
+        h('button.row', { onclick: () => confirmSheet('Get new words?',
+          'For when the paper is lost. Backups you make from now on will need the new words. The ones you have already made still need the old words, so make a new backup straight after.',
+          'Get new words', async () => { go('words'); }) }, glyph('other'),
+          h('span.text', null, h('div.title', null, 'Get new words'),
+            h('div.sub.wrap', null, 'If the paper with your words is lost.'))))),
+    (kept.length > 0 || (shared.length > 0 && alone.length > 0)) && h('section.section', null,
+      h('h2', null, 'Copies kept by other people'),
+      h('div.card', null,
+        kept.map((k) => h('div.row', null, glyph('people'),
+          h('span.text', null,
+            h('div.title', null, k.mine ? `${k.label}, kept in ${k.holder.name}` : `${k.by.person}’s ${k.label}`),
+            h('div.sub.wrap', null, k.mine
+              ? (k.waiting > 0 ? 'Not there yet. It goes with your next file.' : `On ${count(k.held, 'other device')}`) + (k.made ? ` · made ${showDate(new Date(k.made).toISOString().slice(0, 10))}` : '')
+              : `Kept here for them. This device cannot open it.`)),
+          k.mine
+            ? h('button.link.danger', { onclick: () => confirmSheet('Take this copy back?', 'It is removed from the other devices as they hear of it.', 'Take back',
+                async () => { await call('withdraw', { space: k.holder.id, of: k.of }); render(); }) }, 'Take back')
+            : h('button.link', { onclick: () => handBack(k) }, 'Hand back'))),
+        alone.length > 0 && shared.map((s) => h('button.row', { onclick: () => keep(s) }, glyph('plus'),
+          h('span.text', null, h('div.title', null, `Keep a copy with the others in ${s.name}`),
+            h('div.sub.wrap', null, `Of ${alone.map((a) => a.name).join(' and ')}, which ${alone.length === 1 ? 'is' : 'are'} on this device alone.`)))))),
+    h('section.section', null,
+      h('h2', null, 'Getting things back'),
+      h('div.card', null,
+        h('button.row', { onclick: () => go('restore') }, glyph('receive'),
+          h('span.text', null, h('div.title', null, 'Bring back from a backup'),
+            h('div.sub.wrap', null, 'You need the backup file and the words it was made with.'))))));
+}
+
+function makeBackup() {
+  const [field, where] = input('Where will you keep it?', { value: overview.backup.where || '', placeholder: 'The blue memory stick' });
+  const errorLine = h('p.error');
+  const form = h('form', null,
+    h('p.soft', null, 'So that you, or whoever needs it, can find it again. This is only a note for you.'),
+    field, errorLine,
+    h('div.actions', null,
+      h('button.btn', { type: 'button', onclick: closeSheet }, 'Cancel'),
+      h('button.btn.primary', { type: 'submit' }, 'Make the backup')));
+  submit(form, errorLine, async () => {
+    const file = await call('backup', { where: where.value });
+    const said = await sendFile(`backup-${stamp()}.topdrawer`, file.data);
+    await render();
+    sheet('Backup made',
+      h('p', null, said || 'Choose where to send it.'),
+      h('p.soft.small', null, 'It is safe to keep anywhere. It opens only with your recovery words.'),
+      h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
+  });
+  sheet('Make a backup', form);
+}
+
+function checkWords() {
+  sheet('Check my words', wordsEntry('Check', async (words) => {
+    await call('words_check', { words });
+    sheet('Those are right', h('p', null, 'What you typed matches this device’s recovery words.'),
+      h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
+  }), h('button.btn.wide.quiet', { onclick: closeSheet }, 'Cancel'));
+}
+
+/// New words: shown once, then typed back before they are put to use.
+async function showWords() {
+  const top = (step) => flowTop('Recovery words', step, ['Write these down', 'Type them back']);
+  if (!history.state.typed) {
+    newWords = newWords || await call('words_new');
+    drawFlow(top(0),
+      h('p', null, 'On paper, in this order. They are shown only this once, and Top Drawer does not keep them.'),
+      wordList(newWords.words),
+      h('p', null, 'Anyone with these words and your backup file can read everything, so keep the paper as carefully as a passport.'),
+      h('button.btn.primary.wide', { onclick: () => go('words', { typed: true }) }, 'I have written them down'));
+    return;
+  }
+  if (!newWords) return go('backup', {}, true);
+  drawFlow(top(1),
+    h('p', null, 'From your paper, to be sure it can be read. Capitals do not matter.'),
+    wordsEntry('Continue', async (typed) => {
+      const tidy = (w) => w.trim().toLowerCase().split(/\s+/).join(' ');
+      if (tidy(typed) !== newWords.words) throw 'That is not what was shown. Go back and check your paper against the screen.';
+      await call('words_set', { words: newWords.words });
+      paper = newWords;
+      newWords = null;
+      history.go(-2);
+      toast('Your words are set. Now make a backup.');
+    }));
+}
+
+/// A page to print: the words, and where the backup is kept.
+async function showPaper() {
+  if (!paper) {
+    drawFlow([plainBar(), h('h1', null, 'Emergency sheet')],
+      h('p', null, 'Top Drawer does not keep your words, so type them in to put them on the sheet.'),
+      wordsEntry('Show the sheet', async (words) => {
+        const checked = await call('words_check', { words });
+        paper = { words: words.trim().toLowerCase().split(/\s+/).join(' '), qr: checked.qr };
+        render();
+      }));
+    return;
+  }
+  const b = overview.backup;
+  const canPrint = !phoneReminders && typeof window.print === 'function';
+  draw(plainBar(),
+    h('article.paper', null,
+      h('h1', null, 'Top Drawer emergency sheet'),
+      h('p', null, `For ${overview.person}. Written ${showDate(today())}.`),
+      h('h2', null, 'Recovery words'),
+      wordList(paper.words),
+      qrCode(paper.qr, 'The recovery words as a code'),
+      h('h2', null, 'Where the backup file is'),
+      h('p.fill', null, b.where || ''),
+      h('h2', null, 'To get everything back'),
+      h('ol.plain', null,
+        h('li', null, 'Put Top Drawer on a phone or computer and set it up.'),
+        h('li', null, 'Choose ⋯, then Backup, then “I have a backup to bring back”.'),
+        h('li', null, 'Open the backup file and type the five words above.')),
+      h('p.small', null, 'Anyone with this sheet and the backup file can read everything in it. Keep the two apart.')),
+    h('div.flow.no-print', null,
+      canPrint
+        ? h('button.btn.primary.wide', { onclick: () => window.print() }, 'Print')
+        : h('p', null, 'Copy this onto paper by hand. A phone cannot print it from here.'),
+      h('button.btn.wide.quiet', { onclick: () => history.back() }, 'Done')));
+}
+
+async function showRestore() {
+  const top = (step) => flowTop('Bring back from a backup', step, ['Open the backup file', 'Type the words', 'Choose what to bring back']);
+  if (!restoring) {
+    drawFlow(top(0),
+      h('p', null, 'It is a file called something like backup-2026-12-11.topdrawer, wherever you kept it.'),
+      h('button.btn.primary.wide', { onclick: openFile }, icon('receive', 18), 'Open the file'));
+    return;
+  }
+  if (!restoring.found) {
+    drawFlow(top(1),
+      h('p', null, 'The five recovery words this backup was made with, from your paper or your emergency sheet. This takes a moment.'),
+      wordsEntry('Continue', async (words) => {
+        restoring.found = await call('restore_read', { data: restoring.data, words });
+        restoring.words = words;
+        render();
+      }));
+    return;
+  }
+  const boxes = restoring.found.map((s) => {
+    const box = h('input', { type: 'checkbox', checked: !s.here });
+    return [s, box];
+  });
+  const errorLine = h('p.error');
+  const form = h('form', null,
+    h('div.card', null, boxes.map(([s, box]) => h('label.row.pick', null, box,
+      h('span.text', null, h('div.title', null, s.name || 'A space'),
+        h('div.sub.wrap', null, [`Backed up ${showDate(new Date(s.made).toISOString().slice(0, 10))}`,
+          s.here && 'Already on this device'].filter(Boolean).join(' · ')))))),
+    errorLine,
+    h('button.btn.primary.wide', { type: 'submit' }, 'Bring back'));
+  submit(form, errorLine, async () => {
+    const spaces = boxes.filter(([, box]) => box.checked).map(([s]) => s.id);
+    const made = await call('restore', { data: restoring.data, words: restoring.words, spaces });
+    restoring = null;
+    localStorage.setItem('space', made[0]);
+    history.replaceState({ screen: 'home' }, '');
+    await render();
+    sheet('Brought back',
+      h('p', null, `${count(made.length, 'space')} from the backup ${made.length === 1 ? 'is' : 'are'} on this device.`),
+      h('p.soft.small', null, 'Anything that was shared is now on this device alone. To share it again, choose ⋯ then “Add a person or device”. If the other person still has the space, join theirs instead: it is more up to date than any backup.'),
+      h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
+  });
+  drawFlow(top(2),
+    h('p', null, 'Each comes back as a space of its own, with everything that was in it.'),
+    form);
 }
 
 // ---- people and devices ----------------------------------------------------
