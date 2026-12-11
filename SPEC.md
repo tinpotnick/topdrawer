@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.28 (2026-12-11). Everything here is open to change.
+Status: draft 0.29 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1161,9 +1161,13 @@ tablet on its side gets it too.
   search, anything needing attention, coming up, subscriptions, and the
   list. It stays while an item is open, being edited or being renewed, and
   marks the open one.
-- **Right**: whatever is open: an item, or a prompt to choose one, or any
-  other screen (backup, people and devices, adding a device, joining). The
+- **Right**: whatever is open in the space: an item, or a prompt to choose
+  one, adding, the space's menu, people and devices, adding a device. The
   list stays beside all of them.
+- **What belongs to the whole device takes everything beside the first
+  column**, with the space's list put away: *This device* and what is
+  opened from it (Import, Export), Backup and its screens, and joining a
+  space.
 - **No pop-ups** (steer from Nick, 2026-12-11: "I don't like modals").
   What is a sheet rising from the bottom on a phone is, on a wide window,
   a panel that takes the right column over whatever was there, with a

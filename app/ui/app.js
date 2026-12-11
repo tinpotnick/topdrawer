@@ -33,6 +33,13 @@ const wideWindow = matchMedia('(min-width: 900px)');
 const isWide = () => document.body.classList.contains('wide');
 // Screens that belong to the device's backup.
 const BACKUP_SCREENS = ['backup', 'words', 'paper', 'restore'];
+// What belongs to the whole device, not to a space, has the window to
+// itself beside the first column: the list of a space is put away.
+const DEVICE_SCREENS = [...BACKUP_SCREENS, 'join'];
+function setSolo() {
+  const alone = !!layer.dataset.menu || DEVICE_SCREENS.includes(history.state?.screen);
+  document.body.classList.toggle('solo', isWide() && alone);
+}
 const fill = (el, ...parts) => el.replaceChildren(...parts.flat(3).filter((p) => p !== null && p !== undefined && p !== false));
 let overview = null;
 let deviceLock = false;
@@ -351,6 +358,7 @@ function closeSheet() {
   const wasMenu = layer.dataset.menu;
   layer.replaceChildren();
   delete layer.dataset.menu;
+  setSolo();
   if (wasMenu && overview && isWide()) drawSide(history.state || {});
 }
 
@@ -366,6 +374,7 @@ function sheet(title, ...content) {
   const fromMenu = layer.dataset.menu && layer.contains(document.activeElement);
   if (layer.dataset.menu && !fromMenu) {
     delete layer.dataset.menu;
+    setSolo();
     if (overview && wide) drawSide(history.state || {});
   }
   layer.replaceChildren(box);
@@ -482,6 +491,7 @@ async function render() {
     overview = await call('overview', { today: today() });
     const wide = wideWindow.matches;
     document.body.className = wide ? 'wide' : '';
+    setSolo();
     if (wide && state.space && overview.spaces.some((s) => s.id === state.space)) localStorage.setItem('space', state.space);
     setHue(state.space || (wide || state.screen === 'home' ? currentSpace().id : null));
     if (wide) drawSide(state); else side.replaceChildren();
@@ -984,6 +994,7 @@ function deviceMenu() {
     h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
   // On a wide window, show in the first column that this is what is open.
   layer.dataset.menu = 'device';
+  setSolo();
   if (isWide()) drawSide(history.state || {});
 }
 

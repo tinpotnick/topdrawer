@@ -38,6 +38,8 @@ the same things are laid out side by side:
 - **On the right**: whatever you open. The thing you chose from the list,
   and also every menu, form and question: nothing pops up over the window.
   The arrow at the top of the right-hand side goes back.
+- **This device** and **Backup** are not about any one space, so they take
+  the middle and the right together.
 
 Make the window narrow and it goes back to the phone's layout.
 

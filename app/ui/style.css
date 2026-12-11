@@ -509,3 +509,7 @@ body.wide .sheet .row { background: var(--card); }
 body.wide .sheet .field { background: var(--card); }
 body.wide .sheet .glyph { background: var(--tone); }
 body.wide .sheet .btn.wide { align-self: flex-start; width: auto; min-width: 200px; }
+
+/* What belongs to the whole device has everything beside the first column. */
+body.wide.solo #list { display: none; }
+body.wide.solo #app, body.wide.solo #layer { grid-column: 2 / 4; padding-inline: max(24px, calc((100% - 680px) / 2)); }
