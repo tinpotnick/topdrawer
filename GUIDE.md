@@ -29,10 +29,10 @@ you switch away from it.
 This guide describes the phone. On a computer, or any window wide enough,
 the same things are laid out side by side:
 
-- **On the left**: your spaces, **New space**, and the things that belong to
-  the whole device: **Backup**, **Open a file**, **Import**, **Export** and
-  **Lock**. Where this guide says "press ☰",
-  look here.
+- **On the left**: your spaces and **New space**, and at the bottom **This
+  device** and **Lock**. **This device** holds the things that are not for
+  every day: **Backup**, **Open a file**, **Import** and **Export**. Where
+  this guide says "press ☰", press **This device**.
 - **In the middle**: what is in the space, with the search box and the
   **Add** button at the top. Where this guide says "press +", use **Add**.
 - **On the right**: the thing you chose from the list.
@@ -227,7 +227,8 @@ The same steps add a second device of your own.
 ## Keeping each other up to date
 
 Changes do not travel by themselves. When a shared space has changes the
-others do not have yet, it says so at the top: press **Send** and pass the
+others do not have yet, it says so at the top, and says which device is
+waiting: press **Send** and pass the
 file on by message, email or a shared folder. One file does for everyone in
 the space and all their devices. The other person presses **☰**, then
 **Open a file**.
@@ -276,7 +277,8 @@ about the whole device; **⋯** beside a space's name is for that space.)
    computer you are asked where to save it, so it can go straight onto a
    memory stick or into a folder that syncs to your cloud drive.
 3. Make a new one now and then. Top Drawer tells you when the last one has
-   fallen behind. Each backup file has its date in its name. Top Drawer
+   fallen behind: on a phone a yellow dot appears on **☰**, and on a
+   computer **Backup** appears on the left with a yellow label. Each backup file has its date in its name. Top Drawer
    cannot reach your cloud drive or memory stick, so it never deletes old
    backups: once a new one is safely stored, delete the older ones yourself
    if you want to tidy up. Old ones are still locked, so they are clutter,

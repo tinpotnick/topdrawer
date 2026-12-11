@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.26 (2026-12-11). Everything here is open to change.
+Status: draft 0.27 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -753,10 +753,15 @@ question nobody should have to answer.
   kept. It prints from a computer; on a phone it is shown to copy by hand.
   The QR code on it is for the day codes can be scanned (§9); until then
   the words are typed.
-- **Nagging**: the home screen says so when something is on this device
-  alone and there is no backup, or the backup is ten or more changes
-  behind. Nothing is said while everything is shared, since the other
-  devices are the spare copy (§8.1).
+- **Nagging**: when something is on this device alone and there is no
+  backup, or the backup is ten or more changes behind. Nothing is said
+  while everything is shared, since the other devices are the spare copy
+  (§8.1). Backup belongs to the device, so it is not repeated in every
+  space (changed 2026-12-11): a wide window shows *Backup* with a yellow
+  label ("Not set up", "12 behind") in the first column, only while it
+  wants attention; a phone puts a yellow dot on ☰ and the same label on
+  the Backup row inside. A phone also keeps one strip on the home screen
+  for the case of no backup at all, which matters too much for a dot.
 - **Opening a file the app is handed.** On Android the app offers itself
   for files of type `application/octet-stream` and
   `application/x-topdrawer`, under both *Open with* and *Share*; on a
@@ -1124,7 +1129,9 @@ drive. Those all take a pasted file. So, decided 2026-12-11:
   encrypted, so the carrier need not be trusted.
 
 - The *Send* strip on a space shows only when another device lacks
-  changes. *Open a file* is not repeated there: it is under ☰ or in the
+  changes, and names the device (or says how many). The count is the most
+  any one device lacks, so a device that never sends a file back keeps
+  the strip up; naming it is how the person finds out which. *Open a file* is not repeated there: it is under ☰ or in the
   first column. A file with nothing new, which still acknowledges what
   this device has received, is sent from the space's ⋯ menu.
 - Wording (2026-12-11): *Import* and *Export*, not "Bring in from another
@@ -1145,8 +1152,9 @@ same interface and the same code, chosen by width alone, so a phone or
 tablet on its side gets it too.
 
 - **Left, in the space's colour**: the spaces with their item counts, *New
-  space*, and below them what belongs to the whole device: Backup, Open a
-  file, Import, Export, Lock, and whose device
+  space*, and at the bottom *This device* (the same sheet as ☰: Backup,
+  Open a file, Import, Export, none of them for every day), Lock, and
+  whose device
   this is. This replaces the row of chips and the ☰ sheet, and has room for
   many spaces.
 - **Middle**: the space: its name, who it is shared with, ⋯ and *Add*, then

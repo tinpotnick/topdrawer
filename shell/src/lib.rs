@@ -381,6 +381,7 @@ impl Open {
                 // False once this device has learned it was removed.
                 "member": replica.is_member(),
                 "to_send": people::to_send(replica),
+                "waiting": people::waiting(replica),
             }));
             for (id, item) in replica.state().items() {
                 if let Some(due) = due(item, today).filter(|d| d.level != "none") {

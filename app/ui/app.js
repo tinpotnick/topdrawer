@@ -675,10 +675,11 @@ function drawSide(state) {
     }, h('span.name', null, s.name), h('span.n', null, String(s.items)))),
     button('plus', 'New space', addSpace),
     h('div.side-gap'),
-    button('drawer', 'Backup', () => go('backup'), { 'aria-current': String(['backup', 'words', 'paper', 'restore'].includes(state.screen)) }),
-    button('receive', 'Open a file', openFile),
-    button('plus', 'Import', bringIn),
-    button('send', 'Export', takeOut),
+    // Backup is here only while it wants attention; otherwise it is under
+    // "This device" with the other things that are not for every day.
+    backupDue() && h('button.side-btn', { onclick: () => go('backup') }, icon('drawer', 20),
+      h('span.name', null, 'Backup'), h('span.alert', null, backupDue())),
+    button('menu', 'This device', deviceMenu, { 'aria-current': String(['backup', 'words', 'paper', 'restore'].includes(state.screen)) }),
     button('lock', 'Lock', lock),
     h('div.side-who', null, `${overview.person} · ${overview.device}`));
 }
@@ -719,7 +720,8 @@ async function showHome(state = {}) {
           onclick: () => { localStorage.setItem('space', s.id); motion = 'fade'; render(); },
         }, s.name)),
         h('button.tab.add', { 'aria-label': 'New space', title: 'New space', onclick: addSpace }, icon('plus', 20))),
-      h('button.icon-btn', { 'aria-label': 'Top Drawer on this device', title: 'This device', onclick: deviceMenu }, icon('menu')),
+      h('button.icon-btn', { 'aria-label': backupDue() ? 'Top Drawer on this device: the backup needs attention' : 'Top Drawer on this device', title: 'This device', onclick: deviceMenu },
+        icon('menu'), backupDue() && h('span.dot')),
       h('button.icon-btn', { 'aria-label': 'Lock', title: 'Lock', onclick: lock }, icon('lock'))),
     h('div.hero-line', null,
       h('div.grow', null,
@@ -756,20 +758,26 @@ async function showHome(state = {}) {
         h('button.link', { onclick: () => { seenFile(found.name); render(); } }, 'Not this one')),
       h('button.go', { onclick: () => openArrival(found.name) }, 'Open')));
   }
-  const b = overview.backup;
-  const atRisk = overview.spaces.some((s) => s.devices === 1 && s.items > 0);
-  if (atRisk && (!b.made || b.behind >= 10)) {
+  // Backup belongs to the device, not the space, so it is not repeated in
+  // every space: a wide window shows it in the first column, a phone marks
+  // ☰. Only "nothing is backed up at all" is said here, on a phone.
+  const due = backupDue();
+  if (due && !overview.backup.made && !isWide()) {
     notices.push(h('button.nudge', { onclick: () => go('backup') }, glyph('drawer'),
-      h('span.text', null, h('strong', null, b.made ? `Backup is ${count(b.behind, 'change')} behind` : 'Nothing here is backed up'),
-        h('span', null, b.made ? 'Make a new one when you have a minute.' : 'If this device is lost, what is only on it is lost too.')),
-      h('span.go', null, b.made ? 'Backup' : 'Set up')));
+      h('span.text', null, h('strong', null, 'Nothing here is backed up'),
+        h('span', null, 'If this device is lost, what is only on it is lost too.')),
+      h('span.go', null, 'Set up')));
   }
   // Only when there is something to send. Opening a file is under ☰ (or in
   // the first column), and a file with nothing new can still be sent from ⋯.
   const sync = shared && space.member && space.to_send > 0 && h('div.nudge', null, glyph('send'),
     h('div.text', null,
       h('strong', null, `${count(space.to_send, 'change')} to send`),
-      h('span', null, 'The others do not have them yet.')),
+      // Who is still to get them: a device that never sends a file back
+      // stays here, and this says which.
+      h('span', null, space.waiting.length === 1
+        ? `${space.waiting[0]} does not have ${space.to_send === 1 ? 'it' : 'them'} yet.`
+        : `${space.waiting.length} devices do not have ${space.to_send === 1 ? 'it' : 'them'} yet.`)),
     h('button.go', { onclick: () => sendChanges(space) }, 'Send'));
 
   const coming = overview.coming_up.length > 0 && h('section.section', null,
@@ -946,7 +954,8 @@ function deviceMenu() {
     h('div.card', null,
       h('button.row', { onclick: () => go('backup') }, glyph('drawer'),
         h('span.text', null, h('div.title', null, 'Backup'),
-          h('div.sub.wrap', null, overview.backup.words ? b.title : 'One file with everything on this device, in case it is lost.'))),
+          h('div.sub.wrap', null, overview.backup.words ? b.title : 'One file with everything on this device, in case it is lost.')),
+        backupDue() && h('span.tag.soon', null, backupDue())),
       h('button.row', { onclick: () => { closeSheet(); openFile(); } }, glyph('receive'),
         h('span.text', null, h('div.title', null, 'Open a file'),
           h('div.sub.wrap', null, 'One that someone sent you, or a backup.'))),
@@ -1075,6 +1084,16 @@ function wordsEntry(action, work) {
   const form = h('form', null, field, errorLine, h('button.btn.primary.wide', { type: 'submit' }, action));
   submit(form, errorLine, () => work(words.value));
   return form;
+}
+
+/// Whether the backup wants attention: something is on this device alone,
+/// and there is no backup or it has fallen well behind. Gives a short label.
+function backupDue() {
+  const b = overview.backup;
+  const atRisk = overview.spaces.some((s) => s.devices === 1 && s.items > 0);
+  if (!atRisk) return null;
+  if (!b.made) return 'Not set up';
+  return b.behind >= 10 ? `${b.behind} behind` : null;
 }
 
 function backupState() {

@@ -383,11 +383,13 @@ fn pairing_and_passing_changes() {
     add(&mut bob, &space, "note", &[("title", "text", "Bins"), ("body", "text", "Tuesday")]);
     // One change for each field written, and one for the type.
     assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["to_send"], 3);
+    assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["waiting"], json!(["Bobbette (Phone)"]));
     carry(&mut bob, &mut bobbette, &space);
     assert_eq!(bobbette.call("space", &json!({ "space": space }), NOW).unwrap()["items"].as_array().unwrap().len(), 2);
     // Bob learns she has it from her next file.
     assert_eq!(carry(&mut bobbette, &mut bob, &space)["first"], false);
     assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["to_send"], 0);
+    assert_eq!(bob.call("overview", &json!({}), NOW).unwrap()["spaces"][0]["waiting"], json!([]));
 
     // All of it is still there after a restart.
     let mut bobbette = b.shell();

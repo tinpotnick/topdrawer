@@ -486,3 +486,8 @@ body.wide #toast { bottom: 28px; }
 body.wide .dock { justify-content: flex-end; }
 body.wide .dock > * { flex: 0 0 auto; min-width: 200px; }
 body.wide .dock .btn { min-height: 50px; border-radius: 18px; }
+
+/* The backup wanting attention: a mark on ☰, a label in the first column. */
+.icon-btn { position: relative; }
+.icon-btn .dot { position: absolute; top: 9px; right: 8px; width: 10px; height: 10px; border-radius: 50%; background: #ffd166; box-shadow: 0 0 0 2px var(--hero); }
+.side-btn .alert { flex: none; padding: 3px 9px; border-radius: 999px; background: #ffd166; color: #3a2a00; font-size: 0.75rem; font-weight: 700; white-space: nowrap; }

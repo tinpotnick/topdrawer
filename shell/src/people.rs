@@ -234,6 +234,11 @@ pub(crate) fn to_send(space: &Replica) -> u64 {
     space.status().iter().map(|s| s.behind).max().unwrap_or(0)
 }
 
+/// The other devices that are still to be sent something, by name.
+pub(crate) fn waiting(space: &Replica) -> Vec<String> {
+    space.status().iter().filter(|s| s.behind > 0).map(|s| format!("{} ({})", s.person, s.device)).collect()
+}
+
 fn members_view(space: &Replica, name: &str) -> Json {
     let me = space.id();
     let mine = space.person(me);
