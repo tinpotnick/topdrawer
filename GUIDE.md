@@ -231,9 +231,20 @@ to send, press **Send** and pass the file on by message, email or a shared
 folder. The other person presses **Open a file someone sent**.
 
 On a phone there is a shorter way: tap the file in the message, choose
-**Open with**, then **Top Drawer**. On a computer, opening the file from
-your files does the same. If Top Drawer is already running it comes to the
-front and takes the file; a second copy never starts.
+**Open with**, then **Top Drawer**.
+
+**On a computer, sending.** After you press **Send**, press **Copy the
+file**, go to the message you are writing (WhatsApp, Slack, an email) and
+paste. The file is attached. **Show in folder** opens the folder it was
+saved in, if you would sooner drag it somewhere. The same two buttons
+appear after making a backup.
+
+**On a computer, receiving.** Download the file from the message as you
+would any attachment. When you come back to Top Drawer it says **A file has
+arrived**: press **Open**. Afterwards it offers to move the file to the
+bin, since it is no use once opened. You can also drag a file onto the Top
+Drawer window, or open it from your files. If Top Drawer is already running
+it comes to the front and takes the file; a second copy never starts.
 
 It does not matter which way round or how often you do this, and nothing is
 lost if you both change things before swapping files. If you both changed
@@ -363,6 +374,13 @@ hands, change the passwords it could see.
   when you bring it in and keeps nothing but the items, and the file itself
   stays wherever you saved it until you delete it. The same goes for a file
   you make with **Take a copy out**.
+- **Your Downloads folder, on a computer.** Top Drawer looks there for
+  files whose names end in `.topdrawer`, so it can offer to open them. It
+  reads their names and dates, and opens one only when you say so. It does
+  not look at anything else in the folder.
+- **Copy the file.** This puts the locked file on the clipboard, not what
+  is inside it. Pasting it somewhere by mistake gives away nothing that
+  sending the file would not.
 - **A file you have just shared from a phone.** Top Drawer keeps its own
   copy for a short while so the other app can read it: up to an hour for a
   backup or a file for another device (both locked), ten minutes for an

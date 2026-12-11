@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.24 (2026-12-11). Everything here is open to change.
+Status: draft 0.25 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1095,6 +1095,38 @@ Noted while writing this, deliberately not changed yet:
 - "What is due soon" (task 2) has no view of its own across spaces.
 - The device glyph is always a phone.
 - Change counts are protocol changes, not items (§10).
+
+### 9.1 Passing files on a computer (built; the platform side unwatched)
+
+A computer has no share sheet worth the name (none at all on Linux), and
+the places a file is going are mostly web pages: WhatsApp Web, Slack, a
+drive. Those all take a pasted file. So, decided 2026-12-11:
+
+- **Out.** After any file is saved (sync, welcome, backup, a copy taken
+  out) the panel offers *Copy the file*, which puts the saved file on the
+  clipboard the way a file manager does (`text/uri-list` and
+  `x-special/gnome-copied-files`), and *Show in folder*. The path stays on
+  the Rust side. Copy is Linux only for now; dragging out was considered
+  and left, copy being enough.
+- **In.** Three ways, all ending in the same place as *Open a file*:
+  a file dragged onto the window; a file opened from the file manager
+  (§10); and one found in Downloads. On drawing the list and on the window
+  regaining focus, the app lists `*.topdrawer` in Downloads (names and
+  times only) and offers the newest that is under three days old and that
+  it has not opened, set aside or written itself. Which names have been
+  dealt with is kept in the interface's local storage, not in the store.
+  After a sync or welcome file from Downloads is taken in, it offers to
+  move it to the bin; never a backup.
+- Direct integration with a drive or a messaging service was considered
+  and left: it needs the internet permission and an account with each
+  provider. A watched folder kept in step by a drive's own program was
+  also proposed and set aside for now. Either may come back; the files are
+  encrypted, so the carrier need not be trusted.
+
+Checked: the screens, with the platform layer faked. Not yet run for real:
+the clipboard (in particular under Wayland, and whether each web app
+accepts the paste), the Downloads listing, the bin, and dropping a file on
+the window.
 
 ### 13.7 A wide window (built)
 

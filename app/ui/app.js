@@ -39,6 +39,9 @@ let deviceLock = false;
 let phoneReminders = false;
 let desktopNotices = false;
 let colourBars = false;
+// On a computer: files live in folders, and one can be put on the clipboard.
+let desktopFiles = false;
+let copyFile = false;
 // Whether to offer turning the phone's notifications on.
 let offerReminders = false;
 
@@ -238,8 +241,82 @@ async function sendFile(name, data, plain = false) {
     return `Downloaded as ${name}.`;
   }
   const done = await platform('save_file', { name, data, plain });
+  if (done.name) seenFile(done.name);
   return done.name ? `Saved as ${done.name} in ${done.place}.` : null;
 }
+
+/// On a computer, two ways to get the file just saved into a message or a
+/// shared folder: copy it, then paste it there; or open its folder.
+function fileActions() {
+  if (!desktopFiles) return null;
+  const act = (command, done) => async () => {
+    try { await platform(command); if (done) toast(done); } catch (err) { toast(String(err)); }
+  };
+  return h('div.actions', null,
+    copyFile && h('button.btn.primary', { onclick: act('copy_saved', 'Copied. Now paste it where it should go.') }, icon('copy', 18), 'Copy the file'),
+    h('button.btn', { onclick: act('show_saved') }, 'Show in folder'));
+}
+
+// ---- files that turn up in Downloads (a computer) ----------------------------
+//
+// A file downloaded from a message lands in the Downloads folder. Top Drawer
+// offers to open one it has not dealt with, so nobody has to go looking.
+
+const ARRIVED_WITHIN_MS = 3 * 24 * 60 * 60 * 1000;
+let arrivedShown = '';
+
+function seenFiles() {
+  try { return JSON.parse(localStorage.getItem('seen-files') || '{}'); } catch { return {}; }
+}
+function seenFile(name) {
+  localStorage.setItem('seen-files', JSON.stringify({ ...seenFiles(), [name]: Date.now() }));
+}
+
+/// The newest file not yet opened, set aside, or made by this device.
+async function arrival() {
+  if (!desktopFiles) return null;
+  try {
+    const { files } = await platform('arrived');
+    const seen = seenFiles();
+    // Forget names that are no longer there.
+    const still = Object.fromEntries(Object.entries(seen).filter(([name]) => files.some((f) => f.name === name)));
+    if (Object.keys(still).length !== Object.keys(seen).length) localStorage.setItem('seen-files', JSON.stringify(still));
+    return files.find((f) => !still[f.name] && Date.now() - f.at < ARRIVED_WITHIN_MS) || null;
+  } catch {
+    return null;
+  }
+}
+
+async function openArrival(name) {
+  try {
+    const got = await platform('take_arrived', { name });
+    seenFile(name);
+    await takeIn(got.data, name);
+  } catch (err) {
+    sheet('That file could not be opened', h('p', null, String(err)),
+      h('div.actions', null,
+        h('button.btn', { onclick: () => { seenFile(name); closeSheet(); render(); } }, 'Do not ask again'),
+        h('button.btn.primary', { onclick: closeSheet }, 'Close')));
+  }
+}
+
+/// Offered once a file from Downloads has been taken in: it is no use now.
+function binButton(name) {
+  if (!name) return null;
+  const button = h('button.btn.wide', { onclick: async () => {
+    try { await platform('bin_arrived', { name }); button.replaceWith(h('p.soft.small', null, 'Moved to the bin.')); } catch (err) { toast(String(err)); }
+  } }, icon('bin', 18), 'Move the file to the bin');
+  return button;
+}
+
+// Coming back to the window may be after downloading a file.
+window.addEventListener('focus', async () => {
+  const screen = history.state?.screen || 'home';
+  if (!desktopFiles || !overview || layer.firstChild || !BESIDE_LIST.includes(screen) || screen === 'edit') return;
+  if (screen !== 'home' && !isWide()) return;
+  const found = await arrival();
+  if ((found?.name || '') !== arrivedShown) render();
+});
 
 /// For a file that is meant to be kept, such as a backup. A computer asks
 /// where to put it before the file is made, so saying no makes nothing.
@@ -670,6 +747,15 @@ async function showHome(state = {}) {
       h('button.go', { onclick: () => { answered(); platform('reminders_allowed', { ask: true }).catch(() => {}); } }, 'Turn on'));
     notices.push(strip);
   }
+  const found = await arrival();
+  arrivedShown = found?.name || '';
+  if (found) {
+    notices.push(h('div.nudge', null, glyph('receive'),
+      h('div.text', null, h('strong', null, 'A file has arrived'),
+        h('span', null, `${found.name}, ${ago(found.at)}. `),
+        h('button.link', { onclick: () => { seenFile(found.name); render(); } }, 'Not this one')),
+      h('button.go', { onclick: () => openArrival(found.name) }, 'Open')));
+  }
   const b = overview.backup;
   const atRisk = overview.spaces.some((s) => s.devices === 1 && s.items > 0);
   if (atRisk && (!b.made || b.behind >= 10)) {
@@ -890,7 +976,10 @@ async function sendChanges(space) {
     if (said) {
       sheet('Now send the file',
         h('p', null, said),
-        h('p.soft.small', null, `Send it to the others in ${space.name} any way you like: a message, an email, a shared folder. Only their devices can open it.`),
+        fileActions(),
+        h('p.soft.small', null, copyFile
+          ? `Copy the file, then paste it into a message to the others in ${space.name}, or into a shared folder. Only their devices can open it.`
+          : `Send it to the others in ${space.name} any way you like: a message, an email, a shared folder. Only their devices can open it.`),
         h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
     }
   } catch (err) {
@@ -927,7 +1016,7 @@ async function checkInbox() {
 }
 
 /// Open a file from another device, or a backup, and say what it did.
-async function takeIn(data) {
+async function takeIn(data, fromDownloads = null) {
   const got = await call('open_file', { data });
   if (got.kind === 'backup') {
     restoring = { data };
@@ -942,6 +1031,7 @@ async function takeIn(data) {
       h('p', null, `This device now has the space ${got.from.person} shares. It is called “${got.name}” here; you can rename it.`),
       h('p.soft.small', null, `One more step: ${got.from.person} cannot read what you add until a file from this device reaches them.`),
       h('button.btn.primary.wide', { onclick: () => { closeSheet(); sendChanges(space); } }, icon('send', 18), 'Send a file back'),
+      binButton(fromDownloads),
       h('button.btn.wide.quiet', { onclick: closeSheet }, 'Later'));
     return;
   }
@@ -952,7 +1042,7 @@ async function takeIn(data) {
     ...got.removed.map((r) => (r.you ? 'This device has been removed from the space.' : `${r.person} (${r.device}) has been removed from the space.`)),
     got.waiting > 0 && `${count(got.waiting, 'change')} cannot be used until an earlier file arrives.`,
   ];
-  sheet(got.name, lines.filter(Boolean).map((l) => h('p', null, l)), h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
+  sheet(got.name, lines.filter(Boolean).map((l) => h('p', null, l)), binButton(fromDownloads), h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
 }
 
 // ---- backup, and getting it back (SPEC.md §8) -------------------------------
@@ -1080,6 +1170,7 @@ function makeBackup() {
     await render();
     sheet('Backup made',
       h('p', null, kept.said || 'Choose where to send it.'),
+      fileActions(),
       h('p.soft.small', null, 'It is safe to keep anywhere. It opens only with your recovery words. The date is in its name: once this one is safely stored, older backup files can be deleted.'),
       h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
   });
@@ -1297,6 +1388,7 @@ function takeOut() {
     const { file, said } = kept;
     sheet('File made',
       h('p', null, said || 'Choose where to send it.'),
+      fileActions(),
       h('p', null, [`It holds ${count(file.count, 'thing')}.`,
         file.left > 0 && ` ${count(file.left, 'thing')} that ${file.left === 1 ? 'is' : 'are'} not a login could not go in a CSV file; use Credential Exchange for those.`]),
       h('p.soft.small', null, phoneReminders
@@ -1504,6 +1596,7 @@ async function showAdmit({ space }) {
     h('p', null, 'Then send it the file, any way you like. Only that device can open it.'),
     h(`button.btn.wide${a.sent ? '' : '.primary'}`, { onclick: send }, icon('send', 18), a.sent ? 'Send the file again' : 'Send the file'),
     a.sent && a.said && h('p.small', null, a.said),
+    a.sent && a.said && fileActions(),
     a.sent && h('button.btn.primary.wide', { onclick: () => { admitting = null; history.back(); } }, 'Done'),
     h('p.soft.small', null, `When ${a.done.to.person} sends a file back, open it here. Until then you cannot read what that device adds.`));
 }
@@ -2083,6 +2176,8 @@ async function showEdit({ space, item: id, type }) {
     phoneReminders = !!has.reminders;
     desktopNotices = !!has.notify;
     colourBars = !!has.bars;
+    desktopFiles = !!has.files;
+    copyFile = !!has.copy_file;
   } catch {
     deviceLock = false;
   }

@@ -23,6 +23,10 @@ topdrawer-shell = { path = "../../shell" }
 tauri-plugin-notification = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-opener = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
 
 # Crypto is unusably slow unoptimised.
 [profile.dev.package."*"]

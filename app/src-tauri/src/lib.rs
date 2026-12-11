@@ -90,6 +90,32 @@ mod device {
         Ok(json!({ "chosen": true }))
     }
 
+    // A phone sends and receives files through other apps, not a folder.
+    #[tauri::command]
+    pub fn arrived() -> Res {
+        Ok(json!({ "files": [] }))
+    }
+
+    #[tauri::command]
+    pub fn take_arrived(_name: String) -> Res {
+        Err("Not on a phone.".into())
+    }
+
+    #[tauri::command]
+    pub fn bin_arrived(_name: String) -> Res {
+        Err("Not on a phone.".into())
+    }
+
+    #[tauri::command]
+    pub fn copy_saved() -> Res {
+        Err("Not on a phone.".into())
+    }
+
+    #[tauri::command]
+    pub fn show_saved() -> Res {
+        Err("Not on a phone.".into())
+    }
+
     fn plugin(keystore: &Keystore, command: &str, args: Json) -> Res {
         keystore.0.run_mobile_plugin::<Json>(command, args).map_err(|e| match e {
             tauri::plugin::mobile::PluginInvokeError::InvokeRejected(r) => r.message.unwrap_or_else(|| "The device keystore refused.".into()),
@@ -138,7 +164,7 @@ mod device {
     /// No keystore here yet: the store is unlocked with a passphrase.
     #[tauri::command]
     pub fn platform() -> Res {
-        Ok(json!({ "device_lock": false, "share": false, "reminders": false, "notify": true }))
+        Ok(json!({ "device_lock": false, "share": false, "reminders": false, "notify": true, "files": true, "copy_file": cfg!(target_os = "linux") }))
     }
 
     /// Say something through the desktop's notifications. A title and a
@@ -215,6 +241,125 @@ mod device {
     /// Where the person said the next file should go.
     pub struct Chosen(pub Mutex<Option<std::path::PathBuf>>);
 
+    /// The file last saved, so that it can be copied or shown in its folder
+    /// without the interface ever being told where it is.
+    pub struct Saved(pub Mutex<Option<std::path::PathBuf>>);
+
+    fn remember(app: &tauri::AppHandle, path: &std::path::Path) {
+        if let Ok(mut saved) = app.state::<Saved>().0.lock() {
+            *saved = Some(path.to_path_buf());
+        }
+    }
+
+    fn last_saved(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+        let path = app.state::<Saved>().0.lock().ok().and_then(|s| s.clone());
+        path.filter(|p| p.is_file()).ok_or_else(|| "That file is no longer where it was saved.".to_string())
+    }
+
+    /// Open the file manager with the saved file picked out.
+    #[tauri::command(async)]
+    pub fn show_saved(app: tauri::AppHandle) -> Res {
+        tauri_plugin_opener::reveal_item_in_dir(last_saved(&app)?).map_err(|e| format!("The folder could not be opened: {e}."))?;
+        Ok(json!({}))
+    }
+
+    /// Put the saved file on the clipboard, as a file manager does when a
+    /// file is copied, so it can be pasted into a message or a folder.
+    #[tauri::command(async)]
+    pub fn copy_saved(app: tauri::AppHandle) -> Res {
+        let path = last_saved(&app)?;
+        #[cfg(target_os = "linux")]
+        {
+            let uri = gtk::glib::filename_to_uri(&path, None).map_err(|e| e.to_string())?.to_string();
+            app.run_on_main_thread(move || {
+                let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+                let targets = [
+                    gtk::TargetEntry::new("x-special/gnome-copied-files", gtk::TargetFlags::empty(), 0),
+                    gtk::TargetEntry::new("text/uri-list", gtk::TargetFlags::empty(), 1),
+                ];
+                clipboard.set_with_data(&targets, move |_, data, which| {
+                    let text = if which == 0 { format!("copy\n{uri}") } else { format!("{uri}\r\n") };
+                    data.set(&data.target(), 8, text.as_bytes());
+                });
+            })
+            .map_err(|e| e.to_string())?;
+            Ok(json!({}))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = path;
+            Err("Copying a file is not built for this kind of computer yet.".into())
+        }
+    }
+
+    /// Where files are saved unasked, and where a browser puts what it
+    /// downloads.
+    fn files_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+        let dir = app.path().download_dir().map_err(|e| e.to_string())?;
+        #[cfg(debug_assertions)]
+        let dir = std::env::var_os("TOPDRAWER_OUT").map_or(dir, Into::into);
+        Ok(dir)
+    }
+
+    /// One of our files in that folder, by its plain name.
+    fn arrived_path(app: &tauri::AppHandle, name: &str) -> Result<std::path::PathBuf, String> {
+        if name.contains(['/', '\\']) || name.starts_with('.') || !name.ends_with(".topdrawer") {
+            return Err("That is not a Top Drawer file.".into());
+        }
+        Ok(files_dir(app)?.join(name))
+    }
+
+    /// Top Drawer files in the Downloads folder, newest first: names and
+    /// times only. A file downloaded from a message lands there, so the
+    /// app can offer to open it without the person hunting for it.
+    #[tauri::command(async)]
+    pub fn arrived(app: tauri::AppHandle) -> Res {
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(files_dir(&app)?).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(meta) = entry.metadata() else { continue };
+            if !name.ends_with(".topdrawer") || name.starts_with('.') || !meta.is_file() {
+                continue;
+            }
+            let at = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+            files.push((at, name));
+        }
+        files.sort_by(|a, b| b.cmp(a));
+        files.truncate(50);
+        Ok(json!({ "files": files.into_iter().map(|(at, name)| json!({ "name": name, "at": at })).collect::<Vec<_>>() }))
+    }
+
+    #[tauri::command(async)]
+    pub fn take_arrived(app: tauri::AppHandle, name: String) -> Res {
+        let bytes = read_small(arrived_path(&app, &name)?).ok_or("That file could not be read.")?;
+        Ok(json!({ "data": topdrawer_core::crypto::b64_encode(&bytes) }))
+    }
+
+    /// Put a file that has been taken in into the bin.
+    #[tauri::command(async)]
+    pub fn bin_arrived(app: tauri::AppHandle, name: String) -> Res {
+        let path = arrived_path(&app, &name)?;
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::gio::prelude::FileExt;
+            gtk::gio::File::for_path(&path).trash(gtk::gio::Cancellable::NONE).map_err(|e| format!("It could not be moved to the bin: {e}."))?;
+        }
+        #[cfg(not(target_os = "linux"))]
+        std::fs::remove_file(&path).map_err(|e| format!("It could not be deleted: {e}."))?;
+        Ok(json!({}))
+    }
+
+    /// A file dragged onto the window is taken in like one it was opened
+    /// with.
+    pub fn dropped(app: &tauri::AppHandle, paths: &[std::path::PathBuf]) {
+        use tauri::Emitter;
+        let Some(file) = paths.first().cloned().and_then(read_small) else { return };
+        if let Ok(mut waiting) = app.state::<Launched>().0.lock() {
+            *waiting = Some(file);
+        }
+        let _ = app.emit("inbox", ());
+    }
+
     /// Ask where to save a file that is meant to be kept, such as a backup,
     /// so it can go straight to a memory stick or a synced folder. Asked
     /// before the file is made: saying no makes nothing. The place stays on
@@ -248,6 +393,7 @@ mod device {
         if let Some(path) = chosen.0.lock().ok().and_then(|mut c| c.take()) {
             // The save window has already asked about replacing a file.
             std::fs::write(&path, &bytes).map_err(|e| format!("The file could not be saved there: {e}."))?;
+            remember(&app, &path);
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
             let place = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
             return Ok(json!({ "name": name, "place": place }));
@@ -268,6 +414,7 @@ mod device {
                 Ok(mut file) => {
                     use std::io::Write;
                     file.write_all(&bytes).map_err(|e| e.to_string())?;
+                    remember(&app, &path);
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
                     return Ok(json!({ "name": name, "place": place }));
                 }
@@ -362,7 +509,18 @@ pub fn run() {
             #[cfg(not(target_os = "android"))]
             app.manage(device::launched());
             #[cfg(not(target_os = "android"))]
-            app.manage(device::Chosen(Mutex::new(None)));
+            {
+                app.manage(device::Chosen(Mutex::new(None)));
+                app.manage(device::Saved(Mutex::new(None)));
+                if let Some(window) = app.get_webview_window("main") {
+                    let handle = app.handle().clone();
+                    window.on_window_event(move |event| {
+                        if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                            device::dropped(&handle, paths);
+                        }
+                    });
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -372,6 +530,11 @@ pub fn run() {
             device::device_unlock,
             device::save_file,
             device::choose_place,
+            device::arrived,
+            device::take_arrived,
+            device::bin_arrived,
+            device::copy_saved,
+            device::show_saved,
             device::take_file,
             device::set_reminders,
             device::reminders_allowed,
