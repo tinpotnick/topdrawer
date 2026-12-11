@@ -8,6 +8,7 @@
 mod backup;
 mod code;
 mod cover;
+mod exchange;
 mod people;
 mod store;
 mod template;
@@ -332,8 +333,11 @@ impl<E: Entropy> Shell<E> {
             }
             other => match people::call(other, args, now, open, store, entropy) {
                 Some(done) => done,
-                None => backup::call(other, args, now, open, store, entropy)
-                    .unwrap_or_else(|| Err(format!("Unknown command \"{other}\"."))),
+                None => match backup::call(other, args, now, open, store, entropy) {
+                    Some(done) => done,
+                    None => exchange::call(other, args, now, open, store, entropy)
+                        .unwrap_or_else(|| Err(format!("Unknown command \"{other}\"."))),
+                },
             },
         }
     }

@@ -407,3 +407,10 @@ form.edit { flex: 1; margin-top: 16px; }
 .otp-left.low { color: var(--red); }
 .field .hint { margin: 8px 2px 0; font-size: 0.8125rem; color: var(--soft); }
 video.scan { display: block; width: 100%; max-height: 46vh; border-radius: 22px; background: #000; object-fit: cover; }
+
+/* ---- in from other apps, and out ------------------------------------------- */
+
+.plain-list { margin: 0; padding-left: 1.25em; display: flex; flex-direction: column; gap: 4px; }
+.skipped { border-radius: 16px; background: var(--tone); padding: 10px 14px; font-size: 0.9375rem; }
+.skipped summary { font-weight: 650; cursor: pointer; }
+.skipped ul { margin: 8px 0 0; padding-left: 1.1em; max-height: 30vh; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }

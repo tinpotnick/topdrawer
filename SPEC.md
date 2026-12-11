@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.18 (2026-12-11). Everything here is open to change.
+Status: draft 0.19 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1287,3 +1287,64 @@ backed up and not lost with a phone.
   and from a camera in a headless browser (a pretend camera). A small or
   tilted code in the corner of the picture was not read, so the screen
   asks for the code to fill the picture. Not checked: a real phone camera.
+
+## 16. In from other apps, and out again (agreed 2026-12-11; built)
+
+People arrive with their passwords somewhere else, and must be able to
+leave with them. The rule is to play fair: what comes in can go out in a
+standard form, and nothing is dropped without being named.
+
+### 16.1 Formats
+
+| | In | Out |
+|---|---|---|
+| FIDO Credential Exchange Format (CXF 1.0, JSON) | yes | yes, everything |
+| 1Password 1PUX | yes | no |
+| CSV of logins (`name,url,username,password,note`) | yes | yes, logins only |
+
+- **CXF is the main one.** Its kinds map onto ours: `basic-auth` and `totp`
+  make a login (the first address in `scope.urls` is its web address),
+  `note` is the notes, `passport`, `drivers-license` and `identity-document`
+  make an identity document, and `credit-card`, `wifi`, `api-key`,
+  `address`, `person-name` and `custom-fields` become a note with named
+  details, concealed ones kept as secrets. `passkey`, `ssh-key` and `file`
+  are listed as not taken. A file zipped by its writer is opened.
+- **Out as CXF**, each item carries an extension `dev.topdrawer.item` with
+  its type, and details with no place in the standard go as
+  `custom-fields` whose `id` is our own name for the detail. Another app
+  sees ordinary logins, notes and documents; Top Drawer reading its own
+  file gets back the same items of the same types. `exporterRpId` is
+  `topdrawer.invalid`, since there is no site to name.
+- **1PUX** is unzipped here (stored and deflated entries only). Logins and
+  the "Password" kind make logins; passports and driving licences make
+  identity documents; everything else becomes a note with its details.
+  Archived items, documents and attached files are listed as not taken.
+- **CSV** columns are found by name, so the layouts of Chrome, Firefox,
+  Bitwarden and others are read. A cell that a spreadsheet would run as a
+  formula is written with a leading apostrophe.
+
+### 16.2 Behaviour
+
+- Reading a file changes nothing: the person is shown what was found, what
+  cannot come and why, and picks the space.
+- An item that is already there, with the same type and every imported
+  detail the same, is not added again.
+- Tags, favourites, folders and password histories are not carried.
+- The files are plain text. They are read in memory and nothing of them is
+  kept; the app says to delete the file, in both directions. Export is a
+  red button with the warning beside it, and points to Backup for a spare
+  copy.
+
+### 16.3 Not built, not checked
+
+- The handoff between two apps on one Android phone (Credential Exchange
+  Protocol through Google Play services), which needs no file at all. It
+  belongs with the phone work, and whether it can be had without the
+  internet permission has not been looked into.
+- Nothing here has been tried against a real export from 1Password,
+  DroidPass or a browser: the tests use files written from the published
+  descriptions. Two points of the CXF text were not confirmed when it was
+  read (whether a one-time code's `secret` is base32, and whether the
+  standard defines a zipped form); the reader accepts base32 and base64url,
+  and a zip holding the JSON. 1Password's list of category numbers came
+  from memory, not from its documentation.

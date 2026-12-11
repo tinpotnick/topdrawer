@@ -714,6 +714,12 @@ function deviceMenu() {
       h('button.row', { onclick: () => { closeSheet(); openFile(); } }, glyph('receive'),
         h('span.text', null, h('div.title', null, 'Open a file'),
           h('div.sub.wrap', null, 'One that someone sent you, or a backup.'))),
+      h('button.row', { onclick: bringIn }, glyph('plus'),
+        h('span.text', null, h('div.title', null, 'Bring in from another app'),
+          h('div.sub.wrap', null, 'Passwords and more from 1Password, a browser, or another password app.'))),
+      h('button.row', { onclick: takeOut }, glyph('send'),
+        h('span.text', null, h('div.title', null, 'Take a copy out'),
+          h('div.sub.wrap', null, 'A file another app can read.'))),
       h('button.row', { onclick: lock }, glyph('lock'),
         h('span.text', null, h('div.title', null, 'Lock')))),
     h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
@@ -1052,6 +1058,106 @@ async function showRestore() {
   drawFlow(top(2),
     h('p', null, 'Each comes back as a space of its own, with everything that was in it.'),
     form);
+}
+
+// ---- in from other apps, and out again (SPEC.md §16) ------------------------
+
+function closeButton(label = 'Close') {
+  return h('button.btn.wide.quiet', { onclick: closeSheet }, label);
+}
+
+function skippedList(skipped) {
+  if (skipped.length === 0) return null;
+  return h('details.skipped', null,
+    h('summary', null, `${count(skipped.length, 'thing')} cannot come across`),
+    h('ul', null, skipped.map((s) => h('li', null, h('strong', null, s.title), ` ${s.why}`))));
+}
+
+function bringIn() {
+  sheet('Bring in from another app',
+    h('p', null, 'In the other app, look for “Export”. Top Drawer reads:'),
+    h('ul.plain-list', null,
+      h('li', null, h('strong', null, 'Credential Exchange'), ' files, the shared standard'),
+      h('li', null, h('strong', null, '1Password'), ' files ending .1pux'),
+      h('li', null, h('strong', null, 'CSV'), ' lists of passwords, which browsers and most password apps can save')),
+    h('p.soft.small', null, 'These files are not locked: anyone who gets one can read every password in it. Delete it as soon as you have brought it in.'),
+    h('button.btn.primary.wide', { onclick: async () => {
+      try {
+        const data = await pickFile();
+        if (data) await bringInFile(data);
+      } catch (err) {
+        sheet('That file could not be read', h('p', null, String(err)), closeButton());
+      }
+    } }, icon('receive', 18), 'Choose the file'),
+    closeButton('Cancel'));
+}
+
+async function bringInFile(data) {
+  const found = await call('import_read', { data });
+  const from = found.from && found.from !== found.format ? `${found.from} (${found.format})` : found.format;
+  if (found.count === 0) {
+    sheet('Nothing to bring in', h('p', null, `That ${from} file has nothing in it that Top Drawer can take.`), skippedList(found.skipped), closeButton());
+    return;
+  }
+  const here = currentSpace();
+  const where = h('select', { 'aria-label': 'Space' },
+    overview.spaces.filter((s) => s.member).map((s) => h('option', { value: s.id, selected: s.id === here.id }, s.name)));
+  const errorLine = h('p.error');
+  const form = h('form', null,
+    h('p', null, `From ${from}:`),
+    h('ul.plain-list', null, found.kinds.map((k) => h('li', null, h('strong', null, String(k.count)), ` ${k.label.toLowerCase()}${k.count === 1 ? '' : 's'}`))),
+    skippedList(found.skipped),
+    h('label.field', null, h('span', null, 'Put them in'), where),
+    h('p.soft.small', null, 'Everyone in that space will see them.'),
+    errorLine,
+    h('div.actions', null,
+      h('button.btn', { type: 'button', onclick: closeSheet }, 'Cancel'),
+      h('button.btn.primary', { type: 'submit' }, `Bring in ${found.count}`)));
+  submit(form, errorLine, async () => {
+    const done = await call('import', { space: where.value, data });
+    localStorage.setItem('space', where.value);
+    history.replaceState({ screen: 'home' }, '');
+    await render();
+    sheet('Brought in',
+      h('p', null, [`${count(done.added, 'thing')} added.`, done.already > 0 && ` ${done.already} ${done.already === 1 ? 'was' : 'were'} already here.`]),
+      skippedList(done.skipped),
+      h('div.nudge.warn', null, h('div.text', null, h('strong', null, 'Now delete the file'),
+        h('span', null, 'It is not locked. Delete it from your downloads, and from anywhere you sent it.'))),
+      h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
+  });
+  sheet('Bring these in?', form);
+}
+
+function takeOut() {
+  const here = currentSpace();
+  const what = h('select', { 'aria-label': 'What' },
+    h('option', { value: here.id }, `Everything in ${here.name}`),
+    overview.spaces.length > 1 && h('option', { value: '' }, 'Everything on this device'));
+  const kind = h('select', { 'aria-label': 'Kind of file' },
+    h('option', { value: 'cxf' }, 'Credential Exchange: everything, for another password app'),
+    h('option', { value: 'csv' }, 'CSV: logins only, which almost any app can read'));
+  const errorLine = h('p.error');
+  const form = h('form', null,
+    h('p', null, 'Makes a file another app can read, so nothing you keep here is ever stuck here.'),
+    h('label.field', null, h('span', null, 'What'), what),
+    h('label.field', null, h('span', null, 'Kind of file'), kind),
+    h('div.nudge.warn', null, h('div.text', null, h('strong', null, 'The file is not locked'),
+      h('span', null, 'Anyone who gets it can read every password in it. Bring it into the other app, then delete it. For a spare copy, use Backup instead.'))),
+    errorLine,
+    h('div.actions', null,
+      h('button.btn', { type: 'button', onclick: closeSheet }, 'Cancel'),
+      h('button.btn.danger', { type: 'submit' }, 'Make the file')));
+  submit(form, errorLine, async () => {
+    const file = await call('export', { space: what.value, format: kind.value });
+    const said = await sendFile(`topdrawer-${stamp()}.${file.ending}`, file.data);
+    sheet('File made',
+      h('p', null, said || 'Choose where to send it.'),
+      h('p', null, [`It holds ${count(file.count, 'thing')}.`,
+        file.left > 0 && ` ${count(file.left, 'thing')} that ${file.left === 1 ? 'is' : 'are'} not a login could not go in a CSV file; use Credential Exchange for those.`]),
+      h('p.soft.small', null, 'Delete it once the other app has it.'),
+      h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
+  });
+  sheet('Take a copy out', form);
 }
 
 // ---- people and devices ----------------------------------------------------

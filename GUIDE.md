@@ -129,6 +129,41 @@ left. Press the copy button and paste it into the website.
 In a shared space, everyone in the space gets the same codes, so either of
 you can sign in. If the phone is lost, the codes are not lost with it.
 
+## Bringing things in from another app
+
+If your passwords are in another app or in your browser, you do not have to
+type them again. In the other app, find **Export** and save a file. Then in
+Top Drawer press **☰**, **Bring in from another app**, and choose the file.
+
+Top Drawer reads three kinds of file:
+
+- **Credential Exchange**, a shared standard that newer password apps use.
+  It carries logins, one-time codes, notes, cards and passports.
+- **1Password** files, which end in `.1pux`.
+- **CSV**, a plain list of logins. Chrome, Edge, Firefox, Google Password
+  Manager and most password apps can save one.
+
+Before anything is added, Top Drawer shows what it found and asks which
+space to put it in. It also lists anything it cannot take, by name, so
+nothing goes missing without you knowing. Passkeys and attached files are
+the usual ones: they stay in the app they came from. Bringing the same file
+in twice does not make copies.
+
+**Delete the file afterwards.** These files are not locked. Anyone who gets
+one can read every password in it.
+
+## Taking a copy out
+
+Nothing you put in Top Drawer is stuck here. Press **☰**, then **Take a
+copy out**, and choose:
+
+- **Credential Exchange** for everything, to move to another password app.
+- **CSV** for logins only, which almost any app can read. Top Drawer tells
+  you how many things could not go in it.
+
+This file is not locked either. Bring it into the other app, then delete
+it. If what you want is a spare copy, use **Backup**, which is locked.
+
 ## Sharing a space with someone
 
 Both of you need Top Drawer, and you need to be in the same room.
@@ -275,6 +310,11 @@ hands, change the passwords it could see.
   are looked at on the device and not kept. A picture you choose yourself,
   such as a screenshot of a code, stays wherever you saved it: delete it
   afterwards, because anyone with that picture can make your codes.
+- **Files from other apps, and copies you take out.** These are plain
+  files that anyone can read. Top Drawer cannot protect them: it reads one
+  when you bring it in and keeps nothing but the items, and the file itself
+  stays wherever you saved it until you delete it. The same goes for a file
+  you make with **Take a copy out**.
 - **A backup file is only as safe as your recovery words.** Anyone who has
   both the file and the words can read everything. Someone holding only the
   file cannot read it, but can see its size, when it was made, and how many
@@ -303,5 +343,7 @@ hands, change the passwords it could see.
 
 - Scanning the code on the emergency sheet; for now the words are typed.
 - Attachments such as a scan of a document.
+- Passkeys.
+- Moving straight from another app on the same phone without a file.
 - A total of what your subscriptions cost.
 - iPhone.

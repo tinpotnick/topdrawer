@@ -27,7 +27,9 @@ independent review (see SPEC.md §7.7 and §10).
 
 The app keeps spaces and items behind the device's own lock, lets another
 person or device into a space, makes and opens sync files (by hand or under
-*Open with*), reminds about renewals, and backs up and restores. It cannot
+*Open with*), reminds about renewals, backs up and restores, gives one-time
+codes, reads QR codes, and brings items in from and out to other password
+apps. It cannot
 yet read a code with the camera (codes are pasted), and has not been tried
 on a real phone.
 

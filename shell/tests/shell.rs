@@ -750,3 +750,224 @@ fn one_time_codes() {
     assert!(shell.call("save_item", &bad, NOW).unwrap_err().contains("setup key"));
     assert_eq!(shell.call("read_code", &json!({ "width": 2, "height": 2, "data": "AAAAAA" }), NOW).unwrap(), Json::Null);
 }
+
+fn b64(bytes: &[u8]) -> String {
+    topdrawer_core::crypto::b64_encode(bytes)
+}
+
+/// A zip with its files stored as they are, as a test stand-in for an
+/// export file.
+fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in files {
+        let at = out.len() as u32;
+        let head = |sig: &[u8], extra: &[u8]| {
+            let mut h = sig.to_vec();
+            h.extend_from_slice(extra);
+            h.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0]); // flags, stored, time, date
+            h.extend_from_slice(&[0; 4]); // checksum, not looked at
+            h.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            h.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            h.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            h.extend_from_slice(&[0, 0]);
+            h
+        };
+        out.extend(head(b"PK\x03\x04", &[20, 0]));
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+        central.extend(head(b"PK\x01\x02", &[20, 0, 20, 0]));
+        central.extend_from_slice(&[0; 10]); // comment, disk, attributes
+        central.extend_from_slice(&at.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let start = out.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(b"PK\x05\x06\0\0\0\0");
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    out.extend_from_slice(&start.to_le_bytes());
+    out.extend_from_slice(&[0, 0]);
+    out
+}
+
+fn titles(shell: &mut Shell<OsEntropy>, space: &str) -> Vec<String> {
+    let list = shell.call("space", &json!({ "space": space, "today": TODAY }), NOW).unwrap();
+    let mut out: Vec<String> = list["items"].as_array().unwrap().iter().map(|i| text(&i["title"])).collect();
+    out.sort();
+    out
+}
+
+fn find(shell: &mut Shell<OsEntropy>, space: &str, title: &str) -> (String, Json) {
+    let list = shell.call("space", &json!({ "space": space, "today": TODAY }), NOW).unwrap();
+    let id = text(&list["items"].as_array().unwrap().iter().find(|i| i["title"] == title).unwrap_or_else(|| panic!("no item {title}"))["id"]);
+    let item = shell.call("item", &json!({ "space": space, "item": id, "today": TODAY }), NOW).unwrap();
+    (id, item)
+}
+
+#[test]
+fn a_list_of_passwords_in_and_out() {
+    let dir = Dir::new("csv");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    let csv = "name,url,username,password,note\nCouncil,https://council.example/login,bob@example.com,\"hunter2, really\",\"Bins on\nTuesday\"\n,https://shop.example/account,bob,pw2,\n";
+    let seen = shell.call("import_read", &json!({ "data": b64(csv.as_bytes()) }), NOW).unwrap();
+    assert_eq!((seen["format"].as_str(), seen["count"].as_u64()), (Some("CSV"), Some(2)));
+    assert_eq!(seen["kinds"], json!([{ "type": "login", "label": "Login", "count": 2 }]));
+    assert_eq!(titles(&mut shell, &space), Vec::<String>::new(), "looking changes nothing");
+
+    let done = shell.call("import", &json!({ "space": space, "data": b64(csv.as_bytes()) }), NOW).unwrap();
+    assert_eq!((done["added"].as_u64(), done["already"].as_u64()), (Some(2), Some(0)));
+    assert_eq!(titles(&mut shell, &space), ["Council", "shop.example"]);
+    let (id, item) = find(&mut shell, &space, "Council");
+    assert_eq!(field(&item, "username")["value"], "bob@example.com");
+    assert_eq!(field(&item, "notes")["value"], "Bins on\nTuesday");
+    assert_eq!(field(&item, "password")["kind"], "secret");
+    assert_eq!(shell.call("reveal", &json!({ "space": space, "item": id, "field": "password" }), NOW).unwrap(), "hunter2, really");
+    // The same file again adds nothing.
+    let again = shell.call("import", &json!({ "space": space, "data": b64(csv.as_bytes()) }), NOW).unwrap();
+    assert_eq!((again["added"].as_u64(), again["already"].as_u64()), (Some(0), Some(2)));
+
+    // Out again in the same layout; anything that is not a login is counted as left.
+    add(&mut shell, &space, "note", &[("title", "text", "=A note")]);
+    let out = shell.call("export", &json!({ "space": space, "format": "csv" }), NOW).unwrap();
+    assert_eq!((out["count"].as_u64(), out["left"].as_u64(), out["ending"].as_str()), (Some(2), Some(1), Some("csv")));
+    let text_out = String::from_utf8(topdrawer_core::crypto::b64_decode(out["data"].as_str().unwrap()).unwrap()).unwrap();
+    assert!(text_out.starts_with("name,url,username,password,note\n"));
+    assert!(text_out.contains("Council,https://council.example/login,bob@example.com,\"hunter2, really\",\"Bins on\nTuesday\"\n"));
+
+    // Files that are something else say so.
+    assert!(shell.call("import_read", &json!({ "data": b64(b"just,some,words\n1,2,3\n") }), NOW).unwrap_err().contains("not one Top Drawer can bring"));
+    assert!(shell.call("import_read", &json!({ "data": b64(b"{\"hello\":1}") }), NOW).is_err());
+}
+
+#[test]
+fn everything_leaves_and_comes_back_by_credential_exchange() {
+    let (a, b) = (Dir::new("cxf-a"), Dir::new("cxf-b"));
+    let (mut bob, mut other) = (a.shell(), b.shell());
+    let space = setup(&mut bob);
+    add(&mut bob, &space, "login", &[
+        ("title", "text", "Bank"), ("url", "url", "https://bank.example"), ("username", "text", "bob"),
+        ("password", "secret", "hunter2-hunter2"), ("otp", "code", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
+        ("notes", "text", "Ask for Sam"), ("Memorable word", "secret", "walrus"),
+    ]);
+    add(&mut bob, &space, "policy", &[("title", "text", "Car insurance"), ("provider", "text", "Numbat Direct"), ("renewal", "date", "2027-01-20"), ("remind", "int", "60")]);
+    add(&mut bob, &space, "identity", &[("title", "text", "Passport"), ("holder", "text", "Bob"), ("number", "text", "123456789"), ("expires", "date", "2031-05-01")]);
+    add(&mut bob, &space, "note", &[("title", "text", "Boiler"), ("notes", "text", "Press reset twice")]);
+
+    let out = bob.call("export", &json!({ "format": "cxf" }), NOW).unwrap();
+    assert_eq!((out["count"].as_u64(), out["left"].as_u64()), (Some(4), Some(0)));
+    let doc: Json = serde_json::from_slice(&topdrawer_core::crypto::b64_decode(out["data"].as_str().unwrap()).unwrap()).unwrap();
+    // The parts another app reads are where the standard puts them.
+    assert_eq!(doc["version"], json!({ "major": 1, "minor": 0 }));
+    assert_eq!(doc["exporterDisplayName"], "Top Drawer");
+    let items = doc["accounts"][0]["items"].as_array().unwrap();
+    let bank = items.iter().find(|i| i["title"] == "Bank").unwrap();
+    assert_eq!(bank["scope"]["urls"], json!(["https://bank.example"]));
+    let cred = |t: &str| bank["credentials"].as_array().unwrap().iter().find(|c| c["type"] == t).unwrap().clone();
+    assert_eq!(cred("basic-auth")["password"], json!({ "fieldType": "concealed-string", "value": "hunter2-hunter2", "label": "Password" }));
+    assert_eq!(cred("totp")["secret"], "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    assert_eq!((cred("totp")["period"].as_u64(), cred("totp")["digits"].as_u64(), cred("totp")["algorithm"].as_str()), (Some(30), Some(6), Some("sha1")));
+    assert_eq!(cred("note")["content"]["value"], "Ask for Sam");
+    let passport = items.iter().find(|i| i["title"] == "Passport").unwrap();
+    assert_eq!(passport["credentials"][0]["type"], "identity-document");
+    assert_eq!(passport["credentials"][0]["expiryDate"], json!({ "fieldType": "date", "value": "2031-05-01", "label": "Expires" }));
+
+    // Into another Top Drawer: the same things, of the same types.
+    let there = setup(&mut other);
+    let done = other.call("import", &json!({ "space": there, "data": out["data"] }), NOW).unwrap();
+    assert_eq!((done["format"].as_str(), done["from"].as_str(), done["added"].as_u64()), (Some("Credential Exchange"), Some("Top Drawer"), Some(4)));
+    assert_eq!(done["skipped"], json!([]));
+    assert_eq!(titles(&mut other, &there), ["Bank", "Boiler", "Car insurance", "Passport"]);
+    let (id, bank) = find(&mut other, &there, "Bank");
+    assert_eq!(bank["type"], "login");
+    assert_eq!((field(&bank, "url")["kind"].as_str(), field(&bank, "otp")["kind"].as_str()), (Some("url"), Some("code")));
+    assert_eq!(field(&bank, "notes")["value"], "Ask for Sam");
+    assert_eq!(other.call("reveal", &json!({ "space": there, "item": id, "field": "Memorable word" }), NOW).unwrap(), "walrus");
+    let bank_a = find(&mut bob, &space, "Bank").0;
+    let code_a = bob.call("code", &json!({ "space": space, "item": bank_a }), NOW).unwrap();
+    assert_eq!(other.call("code", &json!({ "space": there, "item": id }), NOW).unwrap(), code_a);
+    let (_, car) = find(&mut other, &there, "Car insurance");
+    assert_eq!((car["type"].as_str(), car["due"]["date"].as_str(), car["remind"].as_i64()), (Some("policy"), Some("2027-01-20"), Some(60)));
+    assert_eq!(field(&car, "provider")["value"], "Numbat Direct");
+    let (_, passport) = find(&mut other, &there, "Passport");
+    assert_eq!((passport["type"].as_str(), field(&passport, "number")["value"].as_str(), field(&passport, "expires")["kind"].as_str()), (Some("identity"), Some("123456789"), Some("date")));
+}
+
+#[test]
+fn from_another_apps_credential_exchange_file() {
+    let dir = Dir::new("cxf-in");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    let doc = json!({
+        "version": { "major": 1, "minor": 0 }, "exporterRpId": "other.example", "exporterDisplayName": "Other App", "timestamp": 1705228800,
+        "accounts": [{ "id": "DZSXp7iBQY-Fg-OofakQtQ", "username": "jane", "email": "jane@example.com", "collections": [], "items": [
+            { "id": "9OF-QjVDQo2Wp2xWPw6ZhA", "title": "GitHub", "scope": { "urls": ["https://github.com"], "androidApps": [] }, "credentials": [
+                { "type": "basic-auth", "username": { "fieldType": "string", "value": "jane" }, "password": { "fieldType": "concealed-string", "value": "pw" } },
+                { "type": "totp", "secret": "GEZDGNBVGY3TQOJQ", "period": 30, "digits": 6, "algorithm": "sha1", "issuer": "GitHub" },
+                { "type": "passkey", "credentialId": "AAAA", "rpId": "github.com" }] },
+            { "id": "AAAAAAAAAAAAAAAAAAAAAA", "title": "Visa", "credentials": [
+                { "type": "credit-card", "number": { "fieldType": "concealed-string", "value": "4111111111111111" }, "fullName": { "fieldType": "string", "value": "Jane Smith" }, "expiryDate": { "fieldType": "year-month", "value": "2029-04" } }] },
+            { "id": "BBBBBBBBBBBBBBBBBBBBBB", "title": "Only a passkey", "credentials": [{ "type": "passkey", "rpId": "x.example" }] },
+            { "id": "CCCCCCCCCCCCCCCCCCCCCC", "title": "Passport", "credentials": [
+                { "type": "passport", "passportNumber": { "fieldType": "string", "value": "X123" }, "fullName": { "fieldType": "string", "value": "Jane Smith" }, "expiryDate": { "fieldType": "date", "value": "2030-02-01" }, "nationality": { "fieldType": "string", "value": "British" } }] }
+        ] }]
+    });
+    let done = shell.call("import", &json!({ "space": space, "data": b64(doc.to_string().as_bytes()) }), NOW).unwrap();
+    assert_eq!((done["from"].as_str(), done["added"].as_u64()), (Some("Other App"), Some(3)));
+    // What could not come is said, by name.
+    let skipped: Vec<(&str, bool)> = done["skipped"].as_array().unwrap().iter().map(|s| (s["title"].as_str().unwrap(), s["why"].as_str().unwrap().contains("passkey"))).collect();
+    assert_eq!(skipped, [("GitHub", true), ("Only a passkey", true)]);
+    assert_eq!(titles(&mut shell, &space), ["GitHub", "Passport", "Visa"]);
+    let (id, visa) = find(&mut shell, &space, "Visa");
+    assert_eq!((visa["type"].as_str(), field(&visa, "Card number")["kind"].as_str(), field(&visa, "Expires")["value"].as_str()), (Some("note"), Some("secret"), Some("2029-04")));
+    assert_eq!(shell.call("reveal", &json!({ "space": space, "item": id, "field": "Card number" }), NOW).unwrap(), "4111111111111111");
+    let (_, passport) = find(&mut shell, &space, "Passport");
+    assert_eq!((passport["type"].as_str(), passport["due"]["date"].as_str(), field(&passport, "holder")["value"].as_str()), (Some("identity"), Some("2030-02-01"), Some("Jane Smith")));
+    assert_eq!(field(&passport, "Nationality")["value"], "British");
+    let (_, github) = find(&mut shell, &space, "GitHub");
+    assert_eq!(field(&github, "otp")["kind"], "code");
+}
+
+#[test]
+fn from_1password() {
+    let dir = Dir::new("1pux");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    let data = json!({ "accounts": [{ "attrs": { "name": "Bob" }, "vaults": [{ "attrs": { "name": "Personal" }, "items": [
+        { "uuid": "a", "state": "active", "categoryUuid": "001",
+          "overview": { "title": "Dropbox", "url": "https://www.dropbox.com/", "urls": [{ "label": "", "url": "https://www.dropbox.com/" }] },
+          "details": { "loginFields": [
+              { "value": "bob@example.com", "name": "email", "fieldType": "E", "designation": "username" },
+              { "value": "most-secure", "name": "password", "fieldType": "P", "designation": "password" }],
+            "notesPlain": "A note.",
+            "sections": [{ "title": "Security", "name": "s1", "fields": [
+              { "title": "PIN", "id": "x", "value": { "concealed": "12345" } },
+              { "title": "one-time password", "id": "y", "value": { "totp": "otpauth://totp/Dropbox:bob?secret=GEZDGNBVGY3TQOJQ&issuer=Dropbox" } },
+              { "title": "member since", "id": "z", "value": { "monthYear": 201903 } },
+              { "title": "empty", "id": "e", "value": { "string": "" } }] }] } },
+        { "uuid": "b", "state": "active", "categoryUuid": "106", "overview": { "title": "Passport" },
+          "details": { "sections": [{ "title": "", "fields": [
+              { "title": "full name", "value": { "string": "Bob Example" } },
+              { "title": "number", "value": { "string": "P998877" } },
+              { "title": "expiry date", "value": { "date": 1924992000 } }] }] } },
+        { "uuid": "c", "state": "active", "categoryUuid": "003", "overview": { "title": "Alarm" }, "details": { "notesPlain": "Code is in the drawer" } },
+        { "uuid": "d", "state": "archived", "categoryUuid": "001", "overview": { "title": "Old thing" }, "details": {} },
+        { "uuid": "e", "state": "active", "categoryUuid": "006", "overview": { "title": "Scan of deeds" }, "details": { "documentAttributes": { "fileName": "deeds.pdf", "documentId": "q" } } }
+    ] }] }] });
+    let file = zip(&[("export.attributes", br#"{"version":3}"#), ("export.data", data.to_string().as_bytes()), ("files/q___deeds.pdf", b"%PDF")]);
+    let done = shell.call("import", &json!({ "space": space, "data": b64(&file) }), NOW).unwrap();
+    assert_eq!((done["format"].as_str(), done["added"].as_u64()), (Some("1Password"), Some(3)));
+    let skipped: Vec<&str> = done["skipped"].as_array().unwrap().iter().map(|s| s["title"].as_str().unwrap()).collect();
+    assert_eq!(skipped, ["Old thing", "Scan of deeds"]);
+    assert_eq!(titles(&mut shell, &space), ["Alarm", "Dropbox", "Passport"]);
+    let (id, dropbox) = find(&mut shell, &space, "Dropbox");
+    assert_eq!((dropbox["type"].as_str(), field(&dropbox, "username")["value"].as_str(), field(&dropbox, "url")["value"].as_str()), (Some("login"), Some("bob@example.com"), Some("https://www.dropbox.com/")));
+    assert_eq!((field(&dropbox, "otp")["kind"].as_str(), field(&dropbox, "PIN")["kind"].as_str(), field(&dropbox, "member since")["value"].as_str()), (Some("code"), Some("secret"), Some("2019-03")));
+    assert_eq!(field(&dropbox, "notes")["value"], "A note.");
+    assert!(field(&dropbox, "empty").is_null());
+    assert_eq!(shell.call("reveal", &json!({ "space": space, "item": id, "field": "password" }), NOW).unwrap(), "most-secure");
+    let (_, passport) = find(&mut shell, &space, "Passport");
+    assert_eq!((passport["type"].as_str(), field(&passport, "holder")["value"].as_str(), field(&passport, "number")["value"].as_str(), passport["due"]["date"].as_str()), (Some("identity"), Some("Bob Example"), Some("P998877"), Some("2031-01-01")));
+}

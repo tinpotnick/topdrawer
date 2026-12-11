@@ -771,6 +771,7 @@ dependencies = [
  "ciborium",
  "getrandom",
  "hmac",
+ "miniz_oxide",
  "qrcode",
  "rqrr",
  "serde",
