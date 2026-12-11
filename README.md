@@ -152,3 +152,8 @@ through every screen.
 
 The recovery phrase words are the EFF long word list (`core/src/words.txt`),
 by the Electronic Frontier Foundation, CC BY 3.0.
+
+## Design mock-ups
+
+Open `design/index.html` in a browser. It shows three candidate looks side by
+side with made-up data (SPEC.md §13.5). Nothing in it is app code.

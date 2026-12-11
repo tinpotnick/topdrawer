@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Top Drawer: three looks</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body>
+<header class="desk">
+  <div>
+    <h1>Top Drawer: three looks</h1>
+    <p>Made-up data. Each phone works on its own: tap around, or jump all three to the same screen.</p>
+  </div>
+  <nav>
+    <div class="seg" id="jump" role="group" aria-label="Jump to screen">
+      <button data-jump="list">List</button>
+      <button data-jump="item">Item</button>
+      <button data-jump="edit">Edit</button>
+      <button data-jump="sheet">Sheet</button>
+      <button data-jump="pair">Pairing</button>
+    </div>
+    <div class="seg" id="theme" role="group" aria-label="Theme">
+      <button data-theme="light">Light</button>
+      <button data-theme="dark">Dark</button>
+    </div>
+  </nav>
+</header>
+<main class="bench">
+  <section><h2>A. Quiet</h2><div class="phone" data-dir="a"></div></section>
+  <section><h2>B. Warm</h2><div class="phone" data-dir="b"></div></section>
+  <section><h2>C. Of the phone</h2><div class="phone" data-dir="c"></div></section>
+</main>
+<script src="mock.js"></script>
+</body>
+</html>
