@@ -728,6 +728,9 @@ question nobody should have to answer.
   A single core backup file is accepted wherever this is.
 - **New words** can be had at any time, for when the paper is lost. Later
   backups use them; earlier files still need the old ones.
+- **Where it lives**: under ☰ in the top row, with the other things that
+  belong to the device and not to one space. It was first put under a
+  space's ⋯, where it was not looked for.
 - **Restore** asks for the file, then the words, then which spaces to bring
   back. Each returns as a new space (§8.2). On a newly set-up device the
   empty first space makes way for a restored one of the same name.

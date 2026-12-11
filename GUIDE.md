@@ -152,7 +152,8 @@ lost or broken, the backup is how you get it all back. If everything you
 have is shared with someone, their device is already a spare copy; a backup
 matters most for what is on your device alone.
 
-Open **⋯**, then **Backup**.
+Press **☰** at the top of the screen, then **Backup**. (☰ is for things
+about the whole device; **⋯** beside a space's name is for that space.)
 
 1. **Get your recovery words.** Top Drawer picks five words and shows them
    once. Write them on paper, in order, then type them back to prove the
@@ -174,7 +175,7 @@ and also share a space with someone, you can ask for a locked copy of your
 own space to be kept on their devices. They cannot open it. If your device
 is lost, they hand the file back to you from their Backup page.
 
-**Getting things back.** On a new device, set up Top Drawer, open **⋯**,
+**Getting things back.** On a new device, set up Top Drawer, press **☰**,
 **Backup**, **I have a backup to bring back**, open the file and type the
 five words. Each space comes back with everything in it, but on this device
 alone: add the people you shared it with again. If the other person still

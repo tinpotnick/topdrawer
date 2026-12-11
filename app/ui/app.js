@@ -63,6 +63,7 @@ const ICONS = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9"/>',
   eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M3 3l18 18M10.6 5.7A9.5 9.5 0 0112 5.5C18.4 5.5 22 12 22 12a17 17 0 01-3.2 4M6.3 6.3C3.6 8.2 2 12 2 12s3.6 6.5 10 6.5c1.5 0 2.8-.3 4-.8"/><path d="M9.9 9.9a3 3 0 004.2 4.2"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
   history: '<path d="M4 12a8 8 0 108-8 8 8 0 00-6 2.7L4 9"/><path d="M4 4v5h5M12 8v4l3 2"/>',
   people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.5-3.2 2.8-5 6-5s5.500 1.800 6 5M16 5.200a3.200 3.200 0 010 5.600M18 14.300c1.700.700 2.700 2.300 3 4.700"/>',
@@ -552,6 +553,7 @@ async function showHome() {
           onclick: () => { localStorage.setItem('space', s.id); motion = 'fade'; render(); },
         }, s.name)),
         h('button.tab.add', { 'aria-label': 'New space', title: 'New space', onclick: addSpace }, icon('plus', 20))),
+      h('button.icon-btn', { 'aria-label': 'Top Drawer on this device', title: 'This device', onclick: deviceMenu }, icon('menu')),
       h('button.icon-btn', { 'aria-label': 'Lock', title: 'Lock', onclick: lock }, icon('lock'))),
     h('div.hero-line', null,
       h('div.grow', null,
@@ -695,12 +697,25 @@ function spaceMenu(space) {
       }, glyph('note'),
         h('span.text', null, h('div.title', null, 'Rename'),
           h('div.sub.wrap', null, 'The name is yours alone. Others can call the space what they like.'))),
-      h('button.row', { onclick: () => go('backup') }, glyph('drawer'),
-        h('span.text', null, h('div.title', null, 'Backup'),
-          h('div.sub.wrap', null, 'One file with everything on this device, in case it is lost.'))),
       overview.spaces.length > 1 && h('button.row', { onclick: () => forgetSpace(space) }, glyph('other'),
         h('span.text', null, h('div.title', null, 'Take off this device'),
           h('div.sub.wrap', null, 'Removes this device’s copy of the space.')))),
+    h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
+}
+
+/// Things that belong to the whole device, not to one space.
+function deviceMenu() {
+  const b = backupState();
+  sheet('This device',
+    h('div.card', null,
+      h('button.row', { onclick: () => go('backup') }, glyph('drawer'),
+        h('span.text', null, h('div.title', null, 'Backup'),
+          h('div.sub.wrap', null, overview.backup.words ? b.title : 'One file with everything on this device, in case it is lost.'))),
+      h('button.row', { onclick: () => { closeSheet(); openFile(); } }, glyph('receive'),
+        h('span.text', null, h('div.title', null, 'Open a file'),
+          h('div.sub.wrap', null, 'One that someone sent you, or a backup.'))),
+      h('button.row', { onclick: lock }, glyph('lock'),
+        h('span.text', null, h('div.title', null, 'Lock')))),
     h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
 }
 
@@ -982,7 +997,7 @@ async function showPaper() {
       h('h2', null, 'To get everything back'),
       h('ol.plain', null,
         h('li', null, 'Put Top Drawer on a phone or computer and set it up.'),
-        h('li', null, 'Choose ⋯, then Backup, then “I have a backup to bring back”.'),
+        h('li', null, 'Press ☰ at the top, then Backup, then “I have a backup to bring back”.'),
         h('li', null, 'Open the backup file and type the five words above.')),
       h('p.small', null, 'Anyone with this sheet and the backup file can read everything in it. Keep the two apart.')),
     h('div.flow.no-print', null,
