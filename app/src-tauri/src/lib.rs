@@ -68,8 +68,9 @@ mod device {
 
     /// Hand a sealed file to the share sheet.
     #[tauri::command(async)]
-    pub fn save_file(files: tauri::State<'_, Files>, name: String, data: String) -> Res {
-        files.0.run_mobile_plugin::<Json>("share", json!({ "name": name, "data": data })).map_err(|e| match e {
+    pub fn save_file(files: tauri::State<'_, Files>, name: String, data: String, plain: Option<bool>) -> Res {
+        let args = json!({ "name": name, "data": data, "plain": plain.unwrap_or(false) });
+        files.0.run_mobile_plugin::<Json>("share", args).map_err(|e| match e {
             tauri::plugin::mobile::PluginInvokeError::InvokeRejected(r) => r.message.unwrap_or_else(|| "The file could not be shared.".into()),
             other => other.to_string(),
         })?;
@@ -81,6 +82,12 @@ mod device {
     #[tauri::command(async)]
     pub fn take_file(files: tauri::State<'_, Files>) -> Res {
         files.0.run_mobile_plugin::<Json>("take", json!({})).map_err(|e| e.to_string())
+    }
+
+    /// The share sheet is where a phone asks where a file should go.
+    #[tauri::command]
+    pub fn choose_place(_name: String) -> Res {
+        Ok(json!({ "chosen": true }))
     }
 
     fn plugin(keystore: &Keystore, command: &str, args: Json) -> Res {
@@ -184,10 +191,46 @@ mod device {
         Ok(json!({}))
     }
 
-    /// Put a sealed file in the Downloads folder, for the person to send on.
+    /// Where the person said the next file should go.
+    pub struct Chosen(pub Mutex<Option<std::path::PathBuf>>);
+
+    /// Ask where to save a file that is meant to be kept, such as a backup,
+    /// so it can go straight to a memory stick or a synced folder. Asked
+    /// before the file is made: saying no makes nothing. The place stays on
+    /// this side; the interface is told only whether one was chosen.
     #[tauri::command(async)]
-    pub fn save_file(app: tauri::AppHandle, name: String, data: String) -> Res {
+    pub fn choose_place(app: tauri::AppHandle, chosen: tauri::State<'_, Chosen>, name: String) -> Res {
+        use tauri_plugin_dialog::DialogExt;
+        let mut place = chosen.0.lock().map_err(|_| "The file could not be saved.")?;
+        *place = None;
+        // Development builds pointed at a scratch folder save there unasked.
+        #[cfg(debug_assertions)]
+        if std::env::var_os("TOPDRAWER_OUT").is_some() {
+            return Ok(json!({ "chosen": true }));
+        }
+        let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).collect();
+        let mut dialog = app.dialog().file().set_file_name(&name);
+        if let Ok(downloads) = app.path().download_dir() {
+            dialog = dialog.set_directory(downloads);
+        }
+        let picked = dialog.blocking_save_file().and_then(|p| p.into_path().ok());
+        *place = picked;
+        Ok(json!({ "chosen": place.is_some() }))
+    }
+
+    /// Put a file where the person chose, or else in the Downloads folder
+    /// for them to send on.
+    #[tauri::command(async)]
+    pub fn save_file(app: tauri::AppHandle, chosen: tauri::State<'_, Chosen>, name: String, data: String, plain: Option<bool>) -> Res {
+        let _ = plain; // On a computer the file is the person's to look after.
         let bytes = topdrawer_core::crypto::b64_decode(&data).ok_or("The file could not be made.")?;
+        if let Some(path) = chosen.0.lock().ok().and_then(|mut c| c.take()) {
+            // The save window has already asked about replacing a file.
+            std::fs::write(&path, &bytes).map_err(|e| format!("The file could not be saved there: {e}."))?;
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            let place = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+            return Ok(json!({ "name": name, "place": place }));
+        }
         let downloads = app.path().download_dir().map_err(|e| e.to_string())?;
         let dir = downloads.clone();
         #[cfg(debug_assertions)]
@@ -229,7 +272,7 @@ mod device {
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(not(target_os = "android"))]
-    let builder = builder.plugin(tauri_plugin_notification::init());
+    let builder = builder.plugin(tauri_plugin_notification::init()).plugin(tauri_plugin_dialog::init());
     builder
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("keystore")
@@ -287,6 +330,8 @@ pub fn run() {
             app.manage(App(Mutex::new(Shell::new(&dir, OsEntropy))));
             #[cfg(not(target_os = "android"))]
             app.manage(device::launched());
+            #[cfg(not(target_os = "android"))]
+            app.manage(device::Chosen(Mutex::new(None)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -295,6 +340,7 @@ pub fn run() {
             device::device_setup,
             device::device_unlock,
             device::save_file,
+            device::choose_place,
             device::take_file,
             device::set_reminders,
             device::reminders_allowed,

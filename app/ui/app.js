@@ -220,14 +220,24 @@ function qrCode(rows, label) {
 
 /// Hand a sealed file to the person to send: the share sheet on a phone,
 /// the Downloads folder on a computer.
-async function sendFile(name, data) {
+async function sendFile(name, data, plain = false) {
   if (!tauri) {
     const link = h('a', { href: URL.createObjectURL(new Blob([fromB64(data)])), download: name });
     link.click();
     return `Downloaded as ${name}.`;
   }
-  const done = await platform('save_file', { name, data });
+  const done = await platform('save_file', { name, data, plain });
   return done.name ? `Saved as ${done.name} in ${done.place}.` : null;
+}
+
+/// For a file that is meant to be kept, such as a backup. A computer asks
+/// where to put it before the file is made, so saying no makes nothing.
+/// Gives what `make` gave and what to tell the person, or null if they
+/// backed out.
+async function keepFile(name, make, plain = false) {
+  if (tauri && !(await platform('choose_place', { name })).chosen) return null;
+  const file = await make();
+  return { file, said: await sendFile(typeof name === 'function' ? name(file) : name, file.data, plain) };
 }
 
 /// Ask for a file; gives its bytes as text, or null if none was chosen.
@@ -932,12 +942,12 @@ function makeBackup() {
       h('button.btn', { type: 'button', onclick: closeSheet }, 'Cancel'),
       h('button.btn.primary', { type: 'submit' }, 'Make the backup')));
   submit(form, errorLine, async () => {
-    const file = await call('backup', { where: where.value });
-    const said = await sendFile(`backup-${stamp()}.topdrawer`, file.data);
+    const kept = await keepFile(`topdrawer-backup-${stamp()}.topdrawer`, () => call('backup', { where: where.value }));
+    if (!kept) return;
     await render();
     sheet('Backup made',
-      h('p', null, said || 'Choose where to send it.'),
-      h('p.soft.small', null, 'It is safe to keep anywhere. It opens only with your recovery words.'),
+      h('p', null, kept.said || 'Choose where to send it.'),
+      h('p.soft.small', null, 'It is safe to keep anywhere. It opens only with your recovery words. The date is in its name: once this one is safely stored, older backup files can be deleted.'),
       h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
   });
   sheet('Make a backup', form);
@@ -1017,7 +1027,7 @@ async function showRestore() {
   const top = (step) => flowTop('Bring back from a backup', step, ['Open the backup file', 'Type the words', 'Choose what to bring back']);
   if (!restoring) {
     drawFlow(top(0),
-      h('p', null, 'It is a file called something like backup-2026-12-11.topdrawer, wherever you kept it.'),
+      h('p', null, 'It is a file called something like topdrawer-backup-2026-12-11.topdrawer, wherever you kept it.'),
       h('button.btn.primary.wide', { onclick: openFile }, icon('receive', 18), 'Open the file'));
     return;
   }
@@ -1148,13 +1158,17 @@ function takeOut() {
       h('button.btn', { type: 'button', onclick: closeSheet }, 'Cancel'),
       h('button.btn.danger', { type: 'submit' }, 'Make the file')));
   submit(form, errorLine, async () => {
-    const file = await call('export', { space: what.value, format: kind.value });
-    const said = await sendFile(`topdrawer-${stamp()}.${file.ending}`, file.data);
+    const ending = kind.value === 'csv' ? 'csv' : 'cxf.json';
+    const kept = await keepFile(`topdrawer-${stamp()}.${ending}`, () => call('export', { space: what.value, format: kind.value }), true);
+    if (!kept) return;
+    const { file, said } = kept;
     sheet('File made',
       h('p', null, said || 'Choose where to send it.'),
       h('p', null, [`It holds ${count(file.count, 'thing')}.`,
         file.left > 0 && ` ${count(file.left, 'thing')} that ${file.left === 1 ? 'is' : 'are'} not a login could not go in a CSV file; use Credential Exchange for those.`]),
-      h('p.soft.small', null, 'Delete it once the other app has it.'),
+      h('p.soft.small', null, phoneReminders
+        ? 'Top Drawer removes its own copy after ten minutes, so send it on now. Delete it wherever you sent it once the other app has it.'
+        : 'Delete it once the other app has it.'),
       h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'));
   });
   sheet('Take a copy out', form);

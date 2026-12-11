@@ -162,7 +162,9 @@ copy out**, and choose:
   you how many things could not go in it.
 
 This file is not locked either. Bring it into the other app, then delete
-it. If what you want is a spare copy, use **Backup**, which is locked.
+it. On a phone, Top Drawer removes its own copy ten minutes after you share
+it, so send it on straight away; the copy in the app you sent it to is
+yours to delete. If what you want is a spare copy, use **Backup**, which is locked.
 
 ## Sharing a space with someone
 
@@ -212,10 +214,16 @@ about the whole device; **⋯** beside a space's name is for that space.)
    paper can be read. Top Drawer does not keep the words. Without them the
    backup cannot be opened by anyone, you included.
 2. **Make a backup.** Say where you will keep it, such as "the blue memory
-   stick", so you can find it later. On a phone you then choose where to
-   send the file; on a computer it goes to your Downloads folder.
+   stick", so you can find it later. On a phone you then choose an app to
+   send the file to, such as your cloud drive or an email to yourself. On a
+   computer you are asked where to save it, so it can go straight onto a
+   memory stick or into a folder that syncs to your cloud drive.
 3. Make a new one now and then. Top Drawer tells you when the last one has
-   fallen behind.
+   fallen behind. Each backup file has its date in its name. Top Drawer
+   cannot reach your cloud drive or memory stick, so it never deletes old
+   backups: once a new one is safely stored, delete the older ones yourself
+   if you want to tidy up. Old ones are still locked, so they are clutter,
+   not a danger.
 
 **Emergency sheet.** One page with your words and where the backup is, to
 keep with the passports. Print it from a computer, or copy it by hand from
@@ -315,6 +323,11 @@ hands, change the passwords it could see.
   when you bring it in and keeps nothing but the items, and the file itself
   stays wherever you saved it until you delete it. The same goes for a file
   you make with **Take a copy out**.
+- **A file you have just shared from a phone.** Top Drawer keeps its own
+  copy for a short while so the other app can read it: up to an hour for a
+  backup or a file for another device (both locked), ten minutes for an
+  unlocked copy you took out. It is in Top Drawer's private storage, which
+  other apps cannot read, and is then removed.
 - **A backup file is only as safe as your recovery words.** Anyone who has
   both the file and the words can read everything. Someone holding only the
   file cannot read it, but can see its size, when it was made, and how many

@@ -5,6 +5,8 @@ import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.webkit.WebView
 import android.util.Base64
 import androidx.core.content.FileProvider
@@ -20,11 +22,17 @@ import java.io.File
 class ShareArgs {
   lateinit var name: String
   lateinit var data: String
+  // Not locked: anyone could read it, so it is kept for a shorter time.
+  var plain: Boolean = false
 }
 
 // Files in and out. Out: hands a file to the share sheet, so it can go by
-// whatever app the person picks. The file is sealed before it gets here. It
-// waits in the app's cache only until the next one is shared.
+// whatever app the person picks. The app cannot know when the other app has
+// finished reading it (an email app reads an attachment when the email is
+// sent), so the copy waits in the app's cache for a while and is then
+// removed: an hour for a locked file, ten minutes for one that is not. It
+// also goes when the next file is shared, and old ones go when the app
+// starts.
 //
 // In: a file the app was opened with ("Open with" or "Share" in another
 // app) is read into memory and waits for the interface to take it, which it
@@ -36,7 +44,18 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
   private var seen: Intent? = null
 
   override fun load(webView: WebView) {
+    clean()
     read(activity.intent)
+  }
+
+  private fun outDir(plain: Boolean) = File(activity.cacheDir, if (plain) "out-plain" else "out")
+
+  // Remove shared files that have had their time.
+  private fun clean() {
+    val now = System.currentTimeMillis()
+    for ((plain, keep) in listOf(false to KEEP_LOCKED, true to KEEP_PLAIN)) {
+      outDir(plain).listFiles()?.forEach { if (now - it.lastModified() >= keep) it.delete() }
+    }
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -83,14 +102,17 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
   companion object {
     // A sync file with a kept backup inside can be large; this is far more.
     const val LARGEST = 16 * 1024 * 1024
+    const val KEEP_LOCKED = 60L * 60 * 1000
+    const val KEEP_PLAIN = 10L * 60 * 1000
   }
 
   @Command
   fun share(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(ShareArgs::class.java)
-      val dir = File(activity.cacheDir, "out")
-      dir.deleteRecursively()
+      outDir(false).deleteRecursively()
+      outDir(true).deleteRecursively()
+      val dir = outDir(args.plain)
       dir.mkdirs()
       val file = File(dir, File(args.name).name)
       file.writeBytes(Base64.decode(args.data, Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING))
@@ -102,6 +124,8 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       }
       activity.startActivity(Intent.createChooser(send, null))
+      val keep = if (args.plain) KEEP_PLAIN else KEEP_LOCKED
+      Handler(Looper.getMainLooper()).postDelayed({ clean() }, keep + 1000)
       invoke.resolve(JSObject())
     } catch (e: Exception) {
       invoke.reject("The file could not be shared.")

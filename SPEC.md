@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.19 (2026-12-11). Everything here is open to change.
+Status: draft 0.20 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -731,6 +731,18 @@ question nobody should have to answer.
 - **Where it lives**: under ☰ in the top row, with the other things that
   belong to the device and not to one space. It was first put under a
   space's ⋯, where it was not looked for.
+- **Where the file goes.** A phone hands it to the share sheet. A computer
+  asks where to save it before making it, so backing out makes nothing and
+  the last-backup record stays true; the chosen path is held on the Rust
+  side and never given to the interface. Files named with their date; the
+  app cannot delete old ones from a drive it has no way to reach, and says
+  so. Sync files still go to Downloads unasked.
+- **The phone's own copy of a shared file** lives in the app's cache, since
+  the receiving app reads it later and does not say when. It is removed
+  after an hour if locked (backup, sync file, welcome) and after ten
+  minutes if not (§16), when the next file is shared, and at the next
+  start if its time has passed. The timed removal runs only while the app's
+  process lives; otherwise the next start does it. Not yet run on a device.
 - **Restore** asks for the file, then the words, then which spaces to bring
   back. Each returns as a new space (§8.2). On a newly set-up device the
   empty first space makes way for a restored one of the same name.

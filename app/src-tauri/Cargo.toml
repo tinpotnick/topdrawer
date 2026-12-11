@@ -21,6 +21,7 @@ topdrawer-shell = { path = "../../shell" }
 # phone does it with alarms of its own (RemindersPlugin.kt).
 [target.'cfg(not(target_os = "android"))'.dependencies]
 tauri-plugin-notification = "2"
+tauri-plugin-dialog = "2"
 
 # Crypto is unusably slow unoptimised.
 [profile.dev.package."*"]
