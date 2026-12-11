@@ -181,6 +181,29 @@ alone: add the people you shared it with again. If the other person still
 has the space, it is better to join theirs, which is more up to date than
 any backup.
 
+### How safe are five words?
+
+Safer than they look. The words are picked at random from a list of 7,776,
+so there are about 28 million million million possible sets of five. And
+Top Drawer makes every guess slow on purpose: checking one set of words
+takes about a second on a phone, and even a powerful computer built for the
+job manages only around a hundred guesses a second.
+
+Someone who has your backup file but not your words would have to guess. On
+average, by our estimate:
+
+- one powerful computer would take about **4 billion years**;
+- a million of them working together would take about **4,500 years**;
+- renting the computers to do it would cost about **$20 trillion**.
+
+These are estimates, and computers get faster, but there is a very long way
+to go. Two things they depend on:
+
+- The words must be the ones Top Drawer picked. That is why you cannot
+  choose your own: words a person thinks up are far easier to guess.
+- The words must stay secret. Someone who finds your paper does not need to
+  guess at all. That is the real risk, so look after the paper.
+
 ## Taking a space off a device
 
 Open **⋯**, then **Take off this device**. The space and everything in it
