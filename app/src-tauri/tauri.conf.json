@@ -11,8 +11,8 @@
     "windows": [
       {
         "title": "Top Drawer",
-        "width": 440,
-        "height": 820,
+        "width": 1180,
+        "height": 800,
         "minWidth": 340,
         "minHeight": 480
       }

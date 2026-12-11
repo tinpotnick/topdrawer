@@ -23,6 +23,17 @@ const CLEAR_CLIPBOARD_MS = 30 * 1000;
 
 const app = document.getElementById('app');
 const layer = document.getElementById('layer');
+const side = document.getElementById('side');
+const listPane = document.getElementById('list');
+
+// On a wide window (a computer, a tablet on its side) the screen is laid
+// out in columns: spaces and the device's own actions, then what is in the
+// space, then the thing that is open. On a narrow one it is one column.
+const wideWindow = matchMedia('(min-width: 900px)');
+const isWide = () => document.body.classList.contains('wide');
+// Screens that keep the list beside them.
+const BESIDE_LIST = ['home', 'item', 'edit', 'renew'];
+const fill = (el, ...parts) => el.replaceChildren(...parts.flat(3).filter((p) => p !== null && p !== undefined && p !== false));
 let overview = null;
 let deviceLock = false;
 let phoneReminders = false;
@@ -312,7 +323,7 @@ function draw(...parts) {
   app.className = '';
   if (motion) {
     void app.offsetWidth; // so the same movement can run twice in a row
-    app.className = `in-${motion}`;
+    app.className = `in-${isWide() ? 'fade' : motion}`;
   }
   motion = '';
   paintBars();
@@ -377,13 +388,20 @@ async function render() {
   const state = history.state?.screen ? history.state : { screen: 'home' };
   try {
     overview = await call('overview', { today: today() });
-    setHue(state.space || (state.screen === 'home' ? currentSpace().id : null));
+    const wide = wideWindow.matches;
+    const beside = wide && BESIDE_LIST.includes(state.screen);
+    document.body.className = wide ? (beside ? 'wide' : 'wide solo') : '';
+    if (wide && state.space && overview.spaces.some((s) => s.id === state.space)) localStorage.setItem('space', state.space);
+    setHue(state.space || (wide || state.screen === 'home' ? currentSpace().id : null));
+    if (wide) drawSide(state); else side.replaceChildren();
+    if (beside) await showHome(state); else listPane.replaceChildren();
     await setReminders();
     // Words and backup files are dropped as soon as their screens are left.
     if (state.screen !== 'words') newWords = null;
     if (state.screen !== 'paper') paper = null;
     if (state.screen !== 'restore') restoring = null;
-    await screens[state.screen](state);
+    if (wide && state.screen === 'home') drawNothingOpen();
+    else await screens[state.screen](state);
     checkInbox();
   } catch (err) {
     if (String(err).includes('locked')) return start();
@@ -391,7 +409,22 @@ async function render() {
     app.replaceChildren(h('p.error', null, String(err)));
   }
   window.scrollTo(0, 0);
+  app.scrollTop = 0;
 }
+
+// Lay the screen out again when the window is made wide or narrow, but not
+// in the middle of typing something in.
+wideWindow.addEventListener('change', () => { if (overview && history.state?.screen !== 'edit') render(); });
+
+// On a computer: Ctrl+F to search, Ctrl+N to add, Ctrl+L to lock.
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || !overview || layer.firstChild) return;
+  const key = e.key.toLowerCase();
+  const search = document.querySelector('.find input');
+  if (key === 'f' && search) { e.preventDefault(); search.focus(); search.select(); }
+  else if (key === 'n' && (history.state?.screen || 'home') !== 'edit') { e.preventDefault(); pickType(currentSpace()); }
+  else if (key === 'l') { e.preventDefault(); lock(); }
+});
 
 window.addEventListener('popstate', () => { if (overview) { motion = 'back'; render(); } });
 
@@ -454,6 +487,9 @@ async function start() {
 }
 
 function gate(...content) {
+  document.body.className = '';
+  side.replaceChildren();
+  listPane.replaceChildren();
   app.className = 'in-fade';
   setHue(null);
   app.replaceChildren(h('div.gate', null, h('div.mark', null, icon('drawer', 44)), ...content));
@@ -548,7 +584,47 @@ function currentSpace() {
   return overview.spaces.find((s) => s.id === wanted) || overview.spaces[0];
 }
 
-async function showHome() {
+/// The first column of a wide window: the spaces, then what belongs to the
+/// whole device.
+function drawSide(state) {
+  const here = currentSpace();
+  const button = (name, label, onclick, more) => h('button.side-btn', { onclick, ...more }, icon(name, 20), h('span.name', null, label));
+  fill(side,
+    h('div.side-brand', null, icon('drawer', 24), 'Top Drawer'),
+    h('div.side-label', null, 'Spaces'),
+    overview.spaces.map((s) => h('button.side-btn', {
+      'aria-current': String(s.id === here.id && BESIDE_LIST.includes(state.screen)),
+      onclick: () => { localStorage.setItem('space', s.id); go('home', {}, state.screen === 'home'); },
+    }, h('span.name', null, s.name), h('span.n', null, String(s.items)))),
+    button('plus', 'New space', addSpace),
+    h('div.side-gap'),
+    button('drawer', 'Backup', () => go('backup'), { 'aria-current': String(['backup', 'words', 'paper', 'restore'].includes(state.screen)) }),
+    button('receive', 'Open a file', openFile),
+    button('plus', 'Bring in from another app', bringIn),
+    button('send', 'Take a copy out', takeOut),
+    button('lock', 'Lock', lock),
+    h('div.side-who', null, `${overview.person} · ${overview.device}`));
+}
+
+/// The last column of a wide window when nothing is open in it.
+function drawNothingOpen() {
+  const space = currentSpace();
+  draw(h('div.nothing', null, h('span.glyph', null, icon('drawer', 30)),
+    h('strong', null, space.items > 0 ? 'Choose something from the list' : `Nothing in ${space.name} yet`),
+    h('span', null, space.items > 0 ? 'It opens here.' : 'Add an insurance policy, a login, a passport number or a note.'),
+    h('button.btn.primary', { onclick: () => pickType(space) }, icon('plus', 20), 'Add')));
+}
+
+/// Open an item. On a wide window, moving from one to the next does not
+/// pile up steps for the back button.
+function openItem(space, item) {
+  go('item', { space, item }, isWide() && history.state?.screen === 'item');
+}
+
+// What was typed in the search box, kept while the list is drawn again.
+let finding = { space: '', text: '' };
+
+async function showHome(state = {}) {
   const space = currentSpace();
   const list = await call('space', { space: space.id, today: today() });
 
@@ -632,7 +708,8 @@ async function showHome() {
       return words.every((w) => text.includes(w));
     });
     rows.replaceChildren(...shown.map((it) => h('button.row', {
-      onclick: () => go('item', { space: space.id, item: it.id }),
+      'aria-current': String(it.id === state.item),
+      onclick: () => openItem(space.id, it.id),
     }, glyph(it.type),
       h('span.text', null, h('div.title', null, it.title), it.summary && h('div.sub', null, it.summary)),
       it.conflict ? h('span.tag.clash', null, 'Check') : it.due && it.due.level !== 'none' && dueTag(it.due, true),
@@ -640,7 +717,11 @@ async function showHome() {
     if (shown.length === 0) rows.append(h('div.empty', null, 'Nothing matches.'));
   };
 
-  const search = h('input', { type: 'search', placeholder: `Search ${space.name}`, 'aria-label': `Search ${space.name}`, oninput: () => drawRows(search.value) });
+  const search = h('input', {
+    type: 'search', placeholder: `Search ${space.name}`, 'aria-label': `Search ${space.name}`,
+    value: finding.space === space.id ? finding.text : '',
+    oninput: () => { finding = { space: space.id, text: search.value }; drawRows(search.value); },
+  });
 
   let body;
   if (list.items.length === 0) {
@@ -648,8 +729,26 @@ async function showHome() {
       h('strong', null, `Nothing in ${space.name} yet`),
       'Add an insurance policy, a login, a passport number or a note.');
   } else {
-    drawRows('');
+    drawRows(search.value);
     body = [h('h2', null, coming ? 'Everything' : `In ${space.name}`), rows];
+  }
+  const old = list.old.length > 0 && h('button.link.center.old', { onclick: () => oldSheet(space, list.old) }, `Old (${list.old.length})`);
+
+  if (isWide()) {
+    fill(listPane,
+      h('header.list-top', null,
+        h('div.grow', null,
+          h('h1', null, space.name),
+          shared
+            ? h('button.link.small', { onclick: () => go('members', { space: space.id }) }, `${items} · ${where}`)
+            : h('p.soft.small', null, `${items} · ${where}`)),
+        h('button.icon-btn', { 'aria-label': `More for ${space.name}`, onclick: () => spaceMenu(space) }, icon('more')),
+        h('button.btn.primary.add', { title: 'Add (Ctrl+N)', onclick: () => pickType(space) }, icon('plus', 20), 'Add')),
+      h('label.find', null, icon('search', 20), search),
+      notices, sync, coming, paying,
+      h('section.section', null, body),
+      old);
+    return;
   }
 
   draw(
@@ -660,7 +759,7 @@ async function showHome() {
     coming,
     paying,
     h('section.section', null, body),
-    list.old.length > 0 && h('button.link.center.old', { onclick: () => oldSheet(space, list.old) }, `Old (${list.old.length})`),
+    old,
     h('button.fab', { 'aria-label': `Add to ${space.name}`, title: 'Add', onclick: () => pickType(space) }, icon('plus', 28)));
   app.classList.add('has-fab');
 }

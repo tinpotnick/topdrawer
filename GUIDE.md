@@ -24,6 +24,24 @@ device ("Phone", "Laptop").
 Top Drawer locks itself after 5 minutes without a touch, or 2 minutes after
 you switch away from it.
 
+## On a computer
+
+This guide describes the phone. On a computer, or any window wide enough,
+the same things are laid out side by side:
+
+- **On the left**: your spaces, **New space**, and the things that belong to
+  the whole device: **Backup**, **Open a file**, **Bring in from another
+  app**, **Take a copy out** and **Lock**. Where this guide says "press ☰",
+  look here.
+- **In the middle**: what is in the space, with the search box and the
+  **Add** button at the top. Where this guide says "press +", use **Add**.
+- **On the right**: the thing you chose from the list.
+
+Make the window narrow and it goes back to the phone's layout.
+
+From the keyboard: **Ctrl+F** searches, **Ctrl+N** adds something, **Ctrl+L**
+locks, and **Esc** closes a panel.
+
 ## Spaces
 
 A space is a drawer of things. You start with one called "Mine", which only

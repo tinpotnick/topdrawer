@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.23 (2026-12-11). Everything here is open to change.
+Status: draft 0.24 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1095,6 +1095,38 @@ Noted while writing this, deliberately not changed yet:
 - "What is due soon" (task 2) has no view of its own across spaces.
 - The device glyph is always a phone.
 - Change counts are protocol changes, not items (§10).
+
+### 13.7 A wide window (built)
+
+A computer is a first-class place to use Top Drawer: the same passwords are
+wanted on the laptop as on the phone. A window 900 px wide or more is laid
+out in columns; a narrower one keeps the phone's single column. It is the
+same interface and the same code, chosen by width alone, so a phone or
+tablet on its side gets it too.
+
+- **Left, in the space's colour**: the spaces with their item counts, *New
+  space*, and below them what belongs to the whole device: Backup, Open a
+  file, Bring in from another app, Take a copy out, Lock, and whose device
+  this is. This replaces the row of chips and the ☰ sheet, and has room for
+  many spaces.
+- **Middle**: the space: its name, who it is shared with, ⋯ and *Add*, then
+  search, anything needing attention, coming up, subscriptions, and the
+  list. It stays while an item is open, being edited or being renewed, and
+  marks the open one.
+- **Right**: the open item, or a prompt to choose one. Other screens
+  (backup, people and devices, adding a device, joining) take the middle
+  and right together.
+- Choosing a second item replaces the first in the back history. What is
+  typed in search is kept while moving between items.
+- Sheets are centred panels. The main action sits bottom right at an
+  ordinary size. Movement between screens is a fade.
+- Keys: Ctrl+F search, Ctrl+N add, Ctrl+L lock, Esc closes a panel.
+- Changing the window's width lays it out again, except in the middle of
+  an edit, which would lose what was typed.
+- The desktop window now opens at 1180 × 800.
+
+Checked in a headless browser at 1180 × 800, light and dark, and at phone
+width. Not yet looked at: the real desktop window, and every flow screen.
 
 ## 14. Keeping things covered (agreed 2026-12-11; built, see §14.7)
 
