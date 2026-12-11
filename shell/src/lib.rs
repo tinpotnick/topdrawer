@@ -200,7 +200,7 @@ impl<E: Entropy> Shell<E> {
             "code" => {
                 let space = open.space(args)?;
                 let (_, item) = live_item(space, args)?;
-                let value = item.value(code::FIELD).ok_or("This has no one-time code set up.")?;
+                let value = item.value(code::FIELD).ok_or("This has no verification code set up.")?;
                 let otp = code::Otp::parse(&value.display())?;
                 let (code, left) = otp.code(now);
                 Ok(json!({ "code": code, "left": left, "period": otp.period }))
@@ -539,7 +539,7 @@ fn parse_value(name: &str, kind: &str, raw: &str) -> Res<Value> {
     Ok(match kind {
         "text" => Value::Text(raw.into()),
         "secret" => Value::Secret(raw.into()),
-        // A setup key for one-time codes, kept in the form other apps take.
+        // A setup key for verification codes, kept in the form other apps take.
         "code" => Value::Secret(code::Otp::parse(raw)?.address()),
         "url" => Value::Url(raw.into()),
         "date" => {

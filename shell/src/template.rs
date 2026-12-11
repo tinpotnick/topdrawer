@@ -22,7 +22,7 @@ pub struct TemplateField {
     pub name: &'static str,
     pub label: &'static str,
     /// `text`, `secret`, `date`, `int`, `url`, or `code` for the setup key
-    /// of one-time codes (kept as a secret).
+    /// of verification codes (kept as a secret).
     pub kind: &'static str,
     /// Several lines of text.
     pub long: bool,
@@ -123,7 +123,7 @@ pub const TEMPLATES: &[Template] = &[
             field("url", "Web address", "url"),
             field("username", "Username", "text"),
             field("password", "Password", "secret"),
-            field("otp", "One-time code", "code"),
+            field("otp", "Verification code", "code"),
             NOTES,
         ],
     },

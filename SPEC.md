@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.21 (2026-12-11). Everything here is open to change.
+Status: draft 0.22 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -822,7 +822,7 @@ with* and being a share target come with step 3.
 The interface takes pictures from the camera, or one picture the person
 chooses, turns each into brightness values and hands them to the shell,
 which finds and reads the QR code (§15). Nothing is kept. The same reader
-serves pairing and one-time codes, and on a computer it works with a webcam
+serves pairing and verification codes, and on a computer it works with a webcam
 or with a screenshot. Pasting a code is still allowed, which weakens "QR
 only": a pasted code could have come from anywhere (Q10).
 
@@ -1269,7 +1269,11 @@ Known gaps:
   about. Reminders were seen to be set again after a restart of the
   emulator; one firing after a restart has not been watched.
 
-## 15. One-time codes (agreed 2026-12-11; built)
+## 15. Verification codes (agreed 2026-12-11; built)
+
+Called *verification code* in the app and the guide (renamed from "one-time
+code" on 2026-12-11): it is the wording most websites print beside the box
+where the number is typed, so the label matches the question being asked.
 
 Many accounts ask for a six-digit code from an "authenticator app" as well
 as a password. Top Drawer does this itself, so that the codes are shared,
@@ -1356,7 +1360,7 @@ standard form, and nothing is dropped without being named.
 - Nothing here has been tried against a real export from 1Password,
   DroidPass or a browser: the tests use files written from the published
   descriptions. Two points of the CXF text were not confirmed when it was
-  read (whether a one-time code's `secret` is base32, and whether the
+  read (whether a verification code's `secret` is base32, and whether the
   standard defines a zipped form); the reader accepts base32 and base64url,
   and a zip holding the JSON. 1Password's list of category numbers came
   from memory, not from its documentation.

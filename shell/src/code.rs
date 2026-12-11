@@ -1,4 +1,4 @@
-//! One-time codes for signing in (RFC 6238), and reading a QR code out of
+//! Verification codes for signing in (RFC 6238), and reading a QR code out of
 //! a picture.
 //!
 //! The setup key is kept as an ordinary secret field named `otp`, in the
@@ -113,7 +113,7 @@ impl Otp {
     /// From what was scanned or typed: an `otpauth://` address, or just the
     /// key in letters and digits.
     pub(crate) fn parse(raw: &str) -> Res<Otp> {
-        const NOT_A_KEY: &str = "That is not a setup key for one-time codes. It is usually letters and the digits 2 to 7.";
+        const NOT_A_KEY: &str = "That is not a setup key for verification codes. It is usually letters and the digits 2 to 7.";
         let raw = raw.trim();
         let mut otp = Otp { secret: Vec::new(), digits: 6, period: 30, algorithm: Algorithm::Sha1, issuer: None, account: None };
         let Some(rest) = raw.strip_prefix("otpauth://") else {

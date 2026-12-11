@@ -257,7 +257,7 @@ fn read_csv(text: &str) -> Res<Found> {
         if !get(otp).is_empty() {
             match Otp::parse(get(otp)) {
                 Ok(o) => e.secret(code::FIELD, &o.address()),
-                Err(_) => found.skip(&name, "Its one-time code could not be read; the rest was taken."),
+                Err(_) => found.skip(&name, "Its verification code could not be read; the rest was taken."),
             }
         }
         e.note(get(note));
@@ -367,7 +367,7 @@ fn read_cxf(bytes: &[u8]) -> Res<Found> {
                 }
                 "totp" => match cxf_totp(c) {
                     Some(otp) => e.secret(code::FIELD, &otp.address()),
-                    None => found.skip(name, "Its one-time code could not be read."),
+                    None => found.skip(name, "Its verification code could not be read."),
                 },
                 "note" => e.note(ef(c, "content")),
                 "passport" | "drivers-license" | "identity-document" => {
@@ -657,7 +657,7 @@ fn put_1p_field(e: &mut Entry, found: &mut Found, item_title: &str, field: &Json
         "totp" => match Otp::parse(&text) {
             Ok(otp) if !e.has(code::FIELD) && e.kind == "login" => e.secret(code::FIELD, &otp.address()),
             Ok(otp) => e.secret(name, &otp.address()),
-            Err(_) => found.skip(item_title, "Its one-time code could not be read; the rest was taken."),
+            Err(_) => found.skip(item_title, "Its verification code could not be read; the rest was taken."),
         },
         "concealed" => e.secret(name, &text),
         "date" => {

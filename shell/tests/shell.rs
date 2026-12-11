@@ -738,7 +738,7 @@ fn one_time_codes() {
     // The key is never shown with the item; the code is asked for.
     let item = shell.call("item", &json!({ "space": space, "item": id }), NOW).unwrap();
     let field = item["fields"].as_array().unwrap().iter().find(|f| f["name"] == "otp").unwrap();
-    assert_eq!((field["kind"].as_str(), field["label"].as_str(), field["value"].is_null()), (Some("code"), Some("One-time code"), true));
+    assert_eq!((field["kind"].as_str(), field["label"].as_str(), field["value"].is_null()), (Some("code"), Some("Verification code"), true));
     let got = shell.call("code", &json!({ "space": space, "item": id }), NOW).unwrap();
     assert_eq!(got["code"].as_str().unwrap().len(), 6);
     assert_eq!(got["period"], 30);

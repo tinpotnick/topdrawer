@@ -1440,7 +1440,7 @@ function spaceName(id) {
   return overview.spaces.find((s) => s.id === id)?.name || '';
 }
 
-/// A one-time code: the six digits for now, and how long they last. The
+/// A verification code: the six digits for now, and how long they last. The
 /// setup key itself never comes to the screen.
 function codeRow(space, id, f) {
   const value = h('div.value.otp', null, '··· ···');
@@ -1881,7 +1881,7 @@ async function showEdit({ space, item: id, type }) {
     const scan = row.kind === 'code' && h('button.link.small', { type: 'button', onclick: async () => {
       const text = await scanCode('Scan the code the website shows');
       if (!text) return;
-      if (!text.startsWith('otpauth://')) return toast('That code is not for one-time codes.');
+      if (!text.startsWith('otpauth://')) return toast('That code is not for verification codes.');
       row.control.value = text;
       toast('Scanned');
     } }, 'Scan');

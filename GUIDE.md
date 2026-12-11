@@ -126,13 +126,13 @@ provider. That means it is still there if you change provider and come back
 a year later, and one sign-in can serve several policies (**Use one already
 here**).
 
-## One-time codes
+## Verification codes
 
 Some websites ask for a six-digit code as well as your password, and tell
 you to set up an "authenticator app". Top Drawer can be that app.
 
 When the website shows a square code to scan, edit the login in Top Drawer
-and press **Scan** beside **One-time code**. Point the camera at the square,
+and press **Scan** beside **Verification code**. Point the camera at the square,
 or choose **Use a picture of the code** and pick a screenshot of it. If the
 site shows a line of letters and numbers instead, paste that in.
 
@@ -151,7 +151,7 @@ Top Drawer press **☰**, **Bring in from another app**, and choose the file.
 Top Drawer reads three kinds of file:
 
 - **Credential Exchange**, a shared standard that newer password apps use.
-  It carries logins, one-time codes, notes, cards and passports.
+  It carries logins, verification codes, notes, cards and passports.
 - **1Password** files, which end in `.1pux`.
 - **CSV**, a plain list of logins. Chrome, Edge, Firefox, Google Password
   Manager and most password apps can save one.
@@ -321,7 +321,7 @@ hands, change the passwords it could see.
   you sent cannot read it, but can see its size, when it was sent, and that
   it is a Top Drawer file. Files for the same space can be told to belong
   together.
-- **One-time codes kept beside the password.** A one-time code is meant to
+- **Verification codes kept beside the password.** A verification code is meant to
   be a second lock. Kept in the same place as the password, both are behind
   Top Drawer's one lock: someone who gets into Top Drawer gets both. In
   return, the codes are backed up and shared, and are not lost with a
