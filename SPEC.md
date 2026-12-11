@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.17 (2026-12-11). Everything here is open to change.
+Status: draft 0.18 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -806,12 +806,13 @@ leave through the share sheet on Android and are saved to the Downloads
 folder on a desktop; they come in through the system file picker. *Open
 with* and being a share target come with step 3.
 
-**Not built: reading a code with the camera.** For now a code is copied on
-one device and pasted on the other, which is enough to work on the screens
-and is how two copies on one desktop are paired. It is also a hole in
-"QR only": a pasted code could have come from anywhere. Pasting goes, or
-is confined to development builds, once the camera is in. A desktop has no
-camera path planned at all (Q10).
+**Reading a code with the camera** (built, not yet tried on a real phone).
+The interface takes pictures from the camera, or one picture the person
+chooses, turns each into brightness values and hands them to the shell,
+which finds and reads the QR code (§15). Nothing is kept. The same reader
+serves pairing and one-time codes, and on a computer it works with a webcam
+or with a screenshot. Pasting a code is still allowed, which weakens "QR
+only": a pasted code could have come from anywhere (Q10).
 
 The profile holds a join in progress, pairing key included, so an invite
 survives the app being closed between showing the code and opening the
@@ -863,7 +864,6 @@ is left is the app, and these gaps:
   sync files out and in by hand (§9), *Open with*, and backup, restore,
   kept copies and the emergency sheet (§8.5). Still to come: reading codes
   with the camera, and testing on a real phone.
-- Codes are pasted, not scanned (§9).
 - The count of changes waiting to be sent is in protocol changes, not
   items: a new note with a title and a body is three.
 - A computer that is already running does not take a second file opened
@@ -1256,3 +1256,34 @@ Known gaps:
   strip on the home screen, once, when there is first something to remind
   about. Reminders were seen to be set again after a restart of the
   emulator; one firing after a restart has not been watched.
+
+## 15. One-time codes (agreed 2026-12-11; built)
+
+Many accounts ask for a six-digit code from an "authenticator app" as well
+as a password. Top Drawer does this itself, so that the codes are shared,
+backed up and not lost with a phone.
+
+- **Where it is kept.** A login has a detail named `otp`. It is an ordinary
+  secret field holding the standard address every authenticator uses,
+  `otpauth://totp/Label?secret=…` (RFC 6238; SHA-1, SHA-256 or SHA-512; 6 to
+  8 digits). No new kind of value and nothing new on the wire, as with §14.
+  A bare key is turned into that form when saved. Counter-based codes are
+  refused.
+- **What the interface gets.** Never the key: it asks the shell for the
+  code at this moment and the seconds it has left, and counts down itself.
+  The key can still be revealed like any secret, which is how it is moved
+  to another app.
+- **Setting it up.** Scan the code the website shows, with the camera or
+  from a picture, or paste the key.
+- **The trade.** Both factors now sit behind one lock. Decided knowingly:
+  for the people this is for, the common failure is a lost phone taking the
+  codes with it, not a thief who has already opened the password store.
+  The guide says so, and says a separate app is the answer for anyone who
+  wants the two apart.
+- **Reading QR codes** is done in the shell (the `rqrr` crate), from
+  greyscale pictures the interface sends, at most 4096 dots a side. On
+  Android this adds the camera permission, used only while scanning.
+- **Checked:** the standard's own test values; a code read from a picture
+  and from a camera in a headless browser (a pretend camera). A small or
+  tilted code in the corner of the picture was not read, so the screen
+  asks for the code to fill the picture. Not checked: a real phone camera.

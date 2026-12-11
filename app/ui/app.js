@@ -1084,11 +1084,91 @@ async function showMembers({ space }) {
 }
 
 /// A place to give a code. The camera comes later; until then it is pasted.
+/// Read a QR code with the camera, or out of a picture. Gives its text, or
+/// null if the person gave up. Pictures are looked at and dropped.
+function scanCode(title = 'Scan the code') {
+  return new Promise((resolve) => {
+    let stream = null;
+    let done = false;
+    let busy = false;
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const read = async (source, w, ht) => {
+      const scale = Math.min(1, 1280 / Math.max(w, ht));
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(ht * scale));
+      ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+      const px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const luma = new Uint8Array(canvas.width * canvas.height);
+      for (let i = 0; i < luma.length; i++) luma[i] = (px[4 * i] * 77 + px[4 * i + 1] * 150 + px[4 * i + 2] * 29) >> 8;
+      return call('read_code', { width: canvas.width, height: canvas.height, data: toB64(luma) });
+    };
+    const video = h('video.scan', { autoplay: true, muted: true, playsInline: true });
+    const status = h('p.soft.small', null, 'Starting the camera.');
+    const finish = (text) => {
+      if (done) return;
+      done = true;
+      clearInterval(timer);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      if (box.isConnected) closeSheet();
+      resolve(text);
+    };
+    const picture = () => {
+      const picker = h('input', { type: 'file', accept: 'image/*' });
+      picker.addEventListener('change', async () => {
+        const file = picker.files[0];
+        if (!file) return;
+        try {
+          const image = await createImageBitmap(file);
+          const text = await read(image, image.width, image.height);
+          if (text) finish(text);
+          else status.textContent = 'No code was found in that picture. Try one that is sharper or closer.';
+        } catch {
+          status.textContent = 'That picture could not be read.';
+        }
+      });
+      picker.click();
+    };
+    const box = sheet(title, video, status,
+      h('button.btn.wide', { onclick: picture }, 'Use a picture of the code'),
+      h('button.btn.wide.quiet', { onclick: () => finish(null) }, 'Cancel'));
+    // Also stops the camera if the sheet is closed some other way.
+    const timer = setInterval(async () => {
+      if (!box.isConnected) return finish(null);
+      if (busy || !stream || !video.videoWidth) return;
+      busy = true;
+      try {
+        const text = await read(video, video.videoWidth, video.videoHeight);
+        if (text) finish(text);
+      } catch { /* try the next picture */ }
+      busy = false;
+    }, 300);
+    const noCamera = () => {
+      video.remove();
+      status.textContent = 'The camera cannot be used here. Use a picture of the code, such as a screenshot.';
+    };
+    if (!navigator.mediaDevices?.getUserMedia) return noCamera();
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }).then((s) => {
+      if (done) return s.getTracks().forEach((t) => t.stop());
+      stream = s;
+      video.srcObject = s;
+      status.textContent = 'Fill the picture with the code.';
+    }, noCamera);
+  });
+}
+
+/// A place to give a code: scanned, or pasted.
 function codeEntry(label, action, onCode) {
-  const [field, code] = input(label, { long: true, placeholder: 'Paste the code here', autocapitalize: 'off', spellcheck: false });
+  const [field, code] = input(label, { long: true, placeholder: 'Or paste the code here', autocapitalize: 'off', spellcheck: false });
   code.classList.add('code');
   const errorLine = h('p.error');
-  const form = h('form', null, field, errorLine, h('button.btn.primary.wide', { type: 'submit' }, action));
+  const scan = h('button.btn.wide', { type: 'button', onclick: async () => {
+    const text = await scanCode();
+    if (!text) return;
+    code.value = text;
+    form.requestSubmit(form.querySelector('button[type=submit]'));
+  } }, 'Scan with the camera');
+  const form = h('form', null, scan, field, errorLine, h('button.btn.primary.wide', { type: 'submit' }, action));
   submit(form, errorLine, () => onCode(code.value.trim()));
   return form;
 }
@@ -1240,12 +1320,55 @@ function spaceName(id) {
   return overview.spaces.find((s) => s.id === id)?.name || '';
 }
 
+/// A one-time code: the six digits for now, and how long they last. The
+/// setup key itself never comes to the screen.
+function codeRow(space, id, f) {
+  const value = h('div.value.otp', null, '··· ···');
+  const left = h('span.otp-left');
+  let now = null;
+  const fetchCode = async () => {
+    try {
+      now = await call('code', { space, item: id });
+      now.until = Date.now() + now.left * 1000;
+    } catch {
+      now = null;
+      value.textContent = 'This key does not work';
+      clearInterval(timer);
+    }
+  };
+  const show = () => {
+    if (!now) return;
+    const secs = Math.max(0, Math.ceil((now.until - Date.now()) / 1000));
+    value.textContent = now.code.replace(/(\d{3})(?=\d)/g, '$1 ');
+    left.textContent = `${secs}s`;
+    left.classList.toggle('low', secs <= 5);
+  };
+  let fetching = false;
+  const timer = setInterval(async () => {
+    if (!value.isConnected) return clearInterval(timer);
+    if (now && Date.now() >= now.until && !fetching) {
+      fetching = true;
+      await fetchCode();
+      fetching = false;
+    }
+    show();
+  }, 500);
+  fetchCode().then(show);
+  return h('div.value-row', null,
+    h('div.text', null, h('div.label', null, f.label), h('div.otp-line', null, value, left)),
+    h('button.icon-btn', { 'aria-label': `Copy ${f.label}`, onclick: async () => {
+      await fetchCode();
+      if (now) copy(now.code, true);
+    } }, icon('copy', 20)));
+}
+
 async function showItem({ space, item: id }) {
   const item = await call('item', { space, item: id, today: today() });
 
   // The first date that counts down is shown large, above the rest.
   const dated = item.fields.find((f) => f.days !== null && f.days !== undefined);
   const rows = item.fields.filter((f) => f.name !== 'title' && f.name !== 'remind').map((f) => {
+    if (f.kind === 'code') return codeRow(space, id, f);
     const value = h(`div.value${f.kind === 'secret' ? '.secret' : ''}`, null,
       f.kind === 'secret' ? '••••••••••' : shownValue(item.type, f));
     const reveal = () => call('reveal', { space, item: id, field: f.name });
@@ -1542,7 +1665,9 @@ async function showHistory(space, id, field, reveal = false) {
 // ---- adding and editing ----------------------------------------------------
 
 const KINDS = [['text', 'Text'], ['secret', 'Secret'], ['date', 'Date'], ['int', 'Whole number'], ['url', 'Web address']];
-const INPUT_TYPE = { text: 'text', secret: 'password', date: 'date', int: 'text', url: 'url' };
+const INPUT_TYPE = { text: 'text', secret: 'password', code: 'text', date: 'date', int: 'text', url: 'url' };
+// Kinds whose value the edit screen is never given.
+const kept = (kind) => kind === 'secret' || kind === 'code';
 
 async function showEdit({ space, item: id, type }) {
   const item = id ? await call('item', { space, item: id }) : { type, fields: [] };
@@ -1557,7 +1682,7 @@ async function showEdit({ space, item: id, type }) {
 
   const fields = h('div', { style: 'display:contents' });
   const addRow = (row) => {
-    const keptSecret = row.kind === 'secret' && row.current;
+    const keptSecret = kept(row.kind) && row.current;
     if (row.choices?.length) {
       const now = row.current?.value ?? (row.name === 'remind' ? String(template.remind) : '');
       row.control = h('select', { 'aria-label': row.label },
@@ -1569,10 +1694,10 @@ async function showEdit({ space, item: id, type }) {
     row.control = h(row.long ? 'textarea' : 'input', {
       type: row.long ? null : INPUT_TYPE[row.kind],
       value: keptSecret ? '' : row.current?.value ?? '',
-      placeholder: keptSecret ? 'Unchanged: type to replace it' : null,
+      placeholder: keptSecret ? 'Unchanged: type to replace it' : row.kind === 'code' ? 'Scan the code, or paste the setup key' : null,
       inputMode: row.kind === 'int' ? 'numeric' : null,
-      autocomplete: row.kind === 'secret' ? 'off' : null,
-      autocapitalize: row.kind === 'secret' || row.kind === 'url' ? 'off' : null,
+      autocomplete: kept(row.kind) ? 'off' : null,
+      autocapitalize: kept(row.kind) || row.kind === 'url' ? 'off' : null,
       'aria-label': row.label,
     });
     if (row.kind !== 'text') row.control.setAttribute('spellcheck', 'false');
@@ -1586,9 +1711,17 @@ async function showEdit({ space, item: id, type }) {
         show.textContent = 'Show';
       }
     } }, 'Show');
+    const scan = row.kind === 'code' && h('button.link.small', { type: 'button', onclick: async () => {
+      const text = await scanCode('Scan the code the website shows');
+      if (!text) return;
+      if (!text.startsWith('otpauth://')) return toast('That code is not for one-time codes.');
+      row.control.value = text;
+      toast('Scanned');
+    } }, 'Scan');
     fields.append(h('div.field', null,
-      h('div.field-head', null, h('span', null, row.label), show),
-      row.control));
+      h('div.field-head', null, h('span', null, row.label), show, scan),
+      row.control,
+      row.kind === 'code' && h('p.hint', null, 'For sites that ask for a six-digit code as well as a password. When the site shows a square code to scan with an authenticator app, scan it here.')));
   };
   rows.forEach(addRow);
 
@@ -1623,7 +1756,7 @@ async function showEdit({ space, item: id, type }) {
     for (const row of rows) {
       const value = row.control.value;
       // An untouched secret is not sent, so it stays as it is.
-      if (row.kind === 'secret' && row.current && value === '') continue;
+      if (kept(row.kind) && row.current && value === '') continue;
       if (!row.current && value.trim() === '') continue;
       set.push({ name: row.name, kind: row.kind, value, long: row.long });
     }

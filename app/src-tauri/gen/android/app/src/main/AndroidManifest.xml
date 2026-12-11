@@ -9,6 +9,9 @@
     <!-- Reminders with the app shut: to show them, and to set them again
          after the phone restarts. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Reading a QR code. Pictures are looked at in memory and dropped. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- AndroidTV support -->

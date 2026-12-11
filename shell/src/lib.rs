@@ -6,6 +6,7 @@
 //! interface asks for one by name.
 
 mod backup;
+mod code;
 mod cover;
 mod people;
 mod store;
@@ -192,6 +193,21 @@ impl<E: Entropy> Shell<E> {
                 let field = text(args, "field")?;
                 let value = item.value(&field).ok_or("That field has no value.")?;
                 Ok(json!(value.display()))
+            }
+            // The code a setup key gives at this moment. The key stays here.
+            "code" => {
+                let space = open.space(args)?;
+                let (_, item) = live_item(space, args)?;
+                let value = item.value(code::FIELD).ok_or("This has no one-time code set up.")?;
+                let otp = code::Otp::parse(&value.display())?;
+                let (code, left) = otp.code(now);
+                Ok(json!({ "code": code, "left": left, "period": otp.period }))
+            }
+            // Read a QR code out of a picture from the camera or a file.
+            "read_code" => {
+                let size = |name: &str| args.get(name).and_then(Json::as_u64).unwrap_or(0) as usize;
+                let luma = args.get("data").and_then(Json::as_str).and_then(topdrawer_core::crypto::b64_decode).unwrap_or_default();
+                Ok(json!(code::read_qr(size("width"), size("height"), &luma)))
             }
             "history" => {
                 let space = open.space(args)?;
@@ -517,6 +533,8 @@ fn parse_value(name: &str, kind: &str, raw: &str) -> Res<Value> {
     Ok(match kind {
         "text" => Value::Text(raw.into()),
         "secret" => Value::Secret(raw.into()),
+        // A setup key for one-time codes, kept in the form other apps take.
+        "code" => Value::Secret(code::Otp::parse(raw)?.address()),
         "url" => Value::Url(raw.into()),
         "date" => {
             day_number(raw).ok_or_else(|| format!("\"{raw}\" is not a date ({name})."))?;
@@ -651,7 +669,7 @@ fn item_view(space: &Replica, id: ItemId, item: &Item, today: Option<i64>) -> Js
             Some(json!({
                 "name": name,
                 "label": described.map_or(name, |f| f.label),
-                "kind": kind(value),
+                "kind": if name == code::FIELD && value.is_secret() { "code" } else { kind(value) },
                 "long": described.is_some_and(|f| f.long) || value.display().contains('\n'),
                 // A secret is sent only when asked for by name ("reveal").
                 "value": if value.is_secret() { Json::Null } else { json!(value.display()) },

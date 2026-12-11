@@ -398,3 +398,12 @@ form.edit { flex: 1; margin-top: 16px; }
   .paper { padding: 0; }
   .paper .words li { background: none; border: 1px solid #999; }
 }
+
+/* ---- one-time codes, and scanning ------------------------------------------ */
+
+.otp-line { display: flex; align-items: baseline; gap: 12px; }
+.value-row .value.otp { font-family: var(--mono); font-size: 1.5rem; font-weight: 600; letter-spacing: 0.04em; white-space: nowrap; }
+.otp-left { font-size: 0.875rem; font-weight: 600; color: var(--soft); font-variant-numeric: tabular-nums; }
+.otp-left.low { color: var(--red); }
+.field .hint { margin: 8px 2px 0; font-size: 0.8125rem; color: var(--soft); }
+video.scan { display: block; width: 100%; max-height: 46vh; border-radius: 22px; background: #000; object-fit: cover; }

@@ -113,6 +113,22 @@ provider. That means it is still there if you change provider and come back
 a year later, and one sign-in can serve several policies (**Use one already
 here**).
 
+## One-time codes
+
+Some websites ask for a six-digit code as well as your password, and tell
+you to set up an "authenticator app". Top Drawer can be that app.
+
+When the website shows a square code to scan, edit the login in Top Drawer
+and press **Scan** beside **One-time code**. Point the camera at the square,
+or choose **Use a picture of the code** and pick a screenshot of it. If the
+site shows a line of letters and numbers instead, paste that in.
+
+From then on the login shows the current code, with the seconds it has
+left. Press the copy button and paste it into the website.
+
+In a shared space, everyone in the space gets the same codes, so either of
+you can sign in. If the phone is lost, the codes are not lost with it.
+
 ## Sharing a space with someone
 
 Both of you need Top Drawer, and you need to be in the same room.
@@ -126,8 +142,9 @@ Both of you need Top Drawer, and you need to be in the same room.
    Drawer.
 5. They send one file back, and you open it.
 
-*Not built yet: reading the codes with the camera. For now the code is
-copied on one device and pasted on the other.*
+At each step you can press **Scan with the camera** and point it at the
+other screen. If a camera cannot be used, copy the code on one device and
+paste it on the other.
 
 The same steps add a second device of your own.
 
@@ -248,6 +265,16 @@ hands, change the passwords it could see.
   you sent cannot read it, but can see its size, when it was sent, and that
   it is a Top Drawer file. Files for the same space can be told to belong
   together.
+- **One-time codes kept beside the password.** A one-time code is meant to
+  be a second lock. Kept in the same place as the password, both are behind
+  Top Drawer's one lock: someone who gets into Top Drawer gets both. In
+  return, the codes are backed up and shared, and are not lost with a
+  phone. If you would rather keep the two apart for a particular account,
+  use a separate authenticator app for that one.
+- **The camera** is used only while you are scanning a code. The pictures
+  are looked at on the device and not kept. A picture you choose yourself,
+  such as a screenshot of a code, stays wherever you saved it: delete it
+  afterwards, because anyone with that picture can make your codes.
 - **A backup file is only as safe as your recovery words.** Anyone who has
   both the file and the words can read everything. Someone holding only the
   file cannot read it, but can see its size, when it was made, and how many
@@ -274,7 +301,6 @@ hands, change the passwords it could see.
 
 ## Not built yet
 
-- Scanning codes with the camera.
 - Scanning the code on the emergency sheet; for now the words are typed.
 - Attachments such as a scan of a document.
 - A total of what your subscriptions cost.

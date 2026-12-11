@@ -728,3 +728,25 @@ fn a_backup_kept_by_the_other_person() {
     bobbette.call("lock", &json!({}), NOW).unwrap();
     bobbette.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap();
 }
+
+#[test]
+fn one_time_codes() {
+    let dir = Dir::new("otp");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    let id = add(&mut shell, &space, "login", &[("title", "text", "Bank"), ("otp", "code", "gezd gnbv gy3t qojq gezd gnbv gy3t qojq")]);
+    // The key is never shown with the item; the code is asked for.
+    let item = shell.call("item", &json!({ "space": space, "item": id }), NOW).unwrap();
+    let field = item["fields"].as_array().unwrap().iter().find(|f| f["name"] == "otp").unwrap();
+    assert_eq!((field["kind"].as_str(), field["label"].as_str(), field["value"].is_null()), (Some("code"), Some("One-time code"), true));
+    let got = shell.call("code", &json!({ "space": space, "item": id }), NOW).unwrap();
+    assert_eq!(got["code"].as_str().unwrap().len(), 6);
+    assert_eq!(got["period"], 30);
+    assert_eq!(got["left"].as_u64().unwrap(), 30 - (NOW / 1000) % 30);
+    // It is kept in the form other apps take.
+    let kept = shell.call("reveal", &json!({ "space": space, "item": id, "field": "otp" }), NOW).unwrap();
+    assert_eq!(kept, "otpauth://totp/?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    let bad = json!({ "space": space, "item": id, "set": [{ "name": "otp", "kind": "code", "value": "not a key!" }] });
+    assert!(shell.call("save_item", &bad, NOW).unwrap_err().contains("setup key"));
+    assert_eq!(shell.call("read_code", &json!({ "width": 2, "height": 2, "data": "AAAAAA" }), NOW).unwrap(), Json::Null);
+}

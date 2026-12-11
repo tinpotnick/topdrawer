@@ -7,7 +7,11 @@ description = "Top Drawer app logic: the locked store, spaces and items as the i
 [dependencies]
 ciborium = "0.2.2"
 getrandom = "0.4.4"
+hmac = "0.13.0"
 qrcode = { version = "0.14", default-features = false }
+rqrr = "0.11.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
+sha1 = "0.11.0"
+sha2 = "0.11.3"
 topdrawer-core = { path = "../core" }
