@@ -27,6 +27,9 @@ let overview = null;
 let deviceLock = false;
 let phoneReminders = false;
 let desktopNotices = false;
+let colourBars = false;
+// Whether to offer turning the phone's notifications on.
+let offerReminders = false;
 
 // ---- small helpers ---------------------------------------------------------
 
@@ -301,6 +304,30 @@ function draw(...parts) {
     app.className = `in-${motion}`;
   }
   motion = '';
+  paintBars();
+}
+
+/// Tell the phone what colour is at the top and bottom of the screen, so
+/// the bars around it match.
+let barsPainted = '';
+function paintBars() {
+  if (!colourBars) return;
+  const dot = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const read = (colour) => {
+    dot.clearRect(0, 0, 1, 1);
+    dot.fillStyle = colour;
+    dot.fillRect(0, 0, 1, 1);
+    const [r, g, b] = dot.getImageData(0, 0, 1, 1).data;
+    return { hex: '#' + [r, g, b].map((n) => n.toString(16).padStart(2, '0')).join(''), light: 0.299 * r + 0.587 * g + 0.114 * b > 150 };
+  };
+  const hero = app.querySelector(':scope > .hero');
+  const page = read(getComputedStyle(document.body).backgroundColor);
+  const top = hero ? read(getComputedStyle(hero).backgroundColor) : page;
+  const args = { top: top.hex, bottom: page.hex, topLight: top.light, bottomLight: page.light };
+  const text = JSON.stringify(args);
+  if (text === barsPainted) return;
+  barsPainted = text;
+  platform('set_bars', args).catch(() => { barsPainted = ''; });
 }
 
 /// How the next screen arrives: 'fwd', 'back', 'fade', or '' for no movement.
@@ -340,7 +367,7 @@ async function render() {
   try {
     overview = await call('overview', { today: today() });
     setHue(state.space || (state.screen === 'home' ? currentSpace().id : null));
-    setReminders();
+    await setReminders();
     // Words and backup files are dropped as soon as their screens are left.
     if (state.screen !== 'words') newWords = null;
     if (state.screen !== 'paper') paper = null;
@@ -392,6 +419,9 @@ async function setReminders() {
       at.setDate(at.getDate() + n.from_now);
       return { id: Math.abs(id), at: at.getTime(), title: n.title, body: dueText({ field: n.field, days: n.before }) };
     });
+    // Offered once, on the home screen, when there is something to say.
+    offerReminders = items.length > 0 && !localStorage.getItem('reminders-asked')
+      && !(await platform('reminders_allowed', { ask: false })).allowed;
     const text = JSON.stringify(items);
     if (text === remindersSet) return;
     await platform('set_reminders', { items: text });
@@ -416,6 +446,7 @@ function gate(...content) {
   app.className = 'in-fade';
   setHue(null);
   app.replaceChildren(h('div.gate', null, h('div.mark', null, icon('drawer', 44)), ...content));
+  paintBars();
 }
 
 function showSetup() {
@@ -539,6 +570,15 @@ async function showHome() {
       h('span.text', null, h('strong', null, 'This device was removed from this space'),
         h('span', null, 'It keeps what it already had. Nothing new will arrive, and changes made here go nowhere.'))),
   ];
+  if (offerReminders) {
+    const answered = () => { localStorage.setItem('reminders-asked', '1'); offerReminders = false; strip.remove(); };
+    const strip = h('div.nudge', null, glyph('policy'),
+      h('div.text', null, h('strong', null, 'Remind you when Top Drawer is shut?'),
+        h('span', null, 'Your phone will ask if Top Drawer may show notifications. '),
+        h('button.link', { onclick: answered }, 'Not now')),
+      h('button.go', { onclick: () => { answered(); platform('reminders_allowed', { ask: true }).catch(() => {}); } }, 'Turn on'));
+    notices.push(strip);
+  }
   const b = overview.backup;
   const atRisk = overview.spaces.some((s) => s.devices === 1 && s.items > 0);
   if (atRisk && (!b.made || b.behind >= 10)) {
@@ -1594,6 +1634,7 @@ async function showEdit({ space, item: id, type }) {
     deviceLock = !!has.device_lock;
     phoneReminders = !!has.reminders;
     desktopNotices = !!has.notify;
+    colourBars = !!has.bars;
   } catch {
     deviceLock = false;
   }

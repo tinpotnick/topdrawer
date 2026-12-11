@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.16 (2026-12-11). Everything here is open to change.
+Status: draft 0.17 (2026-12-11). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1067,8 +1067,9 @@ above its details.
 
 Noted while writing this, deliberately not changed yet:
 
-- Spaces are a row of chips across the top; that will not hold many spaces
-  or long names.
+- Spaces are a row of chips across the top. The row scrolls sideways and a
+  long name is cut short in its chip; many spaces will still want something
+  better.
 - Sending and opening files are two equal buttons on the main screen,
   although they are task 4.
 - "What is due soon" (task 2) has no view of its own across spaces.
@@ -1244,11 +1245,11 @@ Known gaps:
   unencrypted. Details and secrets are never among them. Someone who could
   read the app's private files on an unlocked, rooted phone could see that a
   car insurance policy renews in January.
-- Android asks for permission to show notifications the first time there is
-  something to remind about, straight after unlocking and with no
-  explanation from the app. It should be asked at a moment that explains it.
 - Checked on the Android emulator: alarms are set from real items, and a
-  notification is shown with the app's process gone. Not checked: after a
-  restart of the phone, on a real phone, or what a phone maker's battery
-  saver does to the alarms.
-- The system bars on Android are still the old cream, not the space's colour.
+  notification is shown with the app's process gone. Not checked: on a real
+  phone, or what a phone maker's battery saver does to the alarms.
+- The system bars on Android take the colour at the top and bottom of the
+  screen being shown. Leave to show notifications is asked for from a
+  strip on the home screen, once, when there is first something to remind
+  about. Reminders were seen to be set again after a restart of the
+  emulator; one firing after a restart has not been watched.

@@ -80,7 +80,11 @@ there and bring them back.
 
 On an Android phone, Top Drawer shows a notification when reminding starts,
 two weeks before, on the day, and a week after if nothing has been done.
-Your phone will ask you to allow notifications; say yes if you want these.
+The first time something has a date coming, Top Drawer offers **Turn on**
+at the top of the screen, and your phone then asks whether to allow
+notifications. If you said no and change your mind, allow them for Top
+Drawer in your phone's settings. Reminders are kept through a restart of
+the phone, once you have unlocked it.
 
 On a computer, Top Drawer shows a notification when you open it for anything
 that has newly come due, and again as it gets closer. It cannot remind you

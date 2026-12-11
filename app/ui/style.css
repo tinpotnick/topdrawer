@@ -136,7 +136,6 @@ svg { display: block; flex: none; }
 .hero {
   margin: calc(-12px - var(--top)) -20px 0; padding: calc(var(--top) + 14px) 20px 28px;
   border-radius: 0 0 32px 32px; background: var(--hero); color: #fff;
-  transition: background-color 0.3s;
 }
 .hero.over { padding-bottom: 46px; }
 .hero .icon-btn { color: #fff; }
@@ -161,6 +160,8 @@ button.where { text-decoration: underline; text-decoration-color: rgb(255 255 25
   border: 0; border-radius: 999px; background: none;
   font-weight: 650; color: rgb(255 255 255 / 90%); white-space: nowrap;
 }
+/* A long name is cut short in its tab; the heading below shows it in full. */
+.tab:not(.add) { display: block; max-width: 11rem; line-height: 40px; overflow: hidden; text-overflow: ellipsis; }
 .tab[aria-pressed="true"] { background: #fff; color: var(--hero); }
 .tab.add { padding: 0 10px; }
 .tab:focus-visible, .hero :focus-visible { outline-color: #fff; }
@@ -249,7 +250,7 @@ input::placeholder, textarea::placeholder { color: var(--soft); opacity: 0.75; f
 .nudge .text strong { display: block; }
 .nudge .text span, .nudge .text .link { font-size: 0.875rem; }
 .nudge .text span { color: var(--soft); }
-.nudge .go { flex: none; min-height: 40px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.nudge .go { flex: none; display: inline-grid; place-items: center; min-height: 40px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .nudge .go.plain { background: var(--card); color: var(--accent); }
 .nudge.warn { background: var(--amber-wash); }
 .nudge.warn .text span { color: var(--ink); }

@@ -41,13 +41,28 @@ class RemindersPlugin(private val activity: Activity) : Plugin(activity) {
       val args = invoke.parseArgs(RemindersArgs::class.java)
       val items = JSONArray(args.items)
       Reminders.replace(activity.applicationContext, items)
-      val ask = Build.VERSION.SDK_INT >= 33 && items.length() > 0 &&
-        activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-      if (ask) activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 71)
       invoke.resolve(JSObject())
     } catch (e: Exception) {
       invoke.reject("The reminders could not be set.")
     }
+  }
+
+  private fun allowed() = Build.VERSION.SDK_INT < 33 ||
+    activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+  // Whether the phone will show what is set. The interface asks for leave
+  // at a moment that explains itself, not as soon as the app opens.
+  @Command
+  fun allowed(invoke: Invoke) {
+    val out = JSObject()
+    out.put("allowed", allowed())
+    invoke.resolve(out)
+  }
+
+  @Command
+  fun ask(invoke: Invoke) {
+    if (!allowed()) activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 71)
+    invoke.resolve(JSObject())
   }
 }
 

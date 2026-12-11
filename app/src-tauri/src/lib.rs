@@ -38,6 +38,22 @@ mod device {
     pub struct Keystore(pub tauri::plugin::PluginHandle<tauri::Wry>);
     pub struct Files(pub tauri::plugin::PluginHandle<tauri::Wry>);
     pub struct Reminders(pub tauri::plugin::PluginHandle<tauri::Wry>);
+    pub struct Look(pub tauri::plugin::PluginHandle<tauri::Wry>);
+
+    /// Whether the phone will show reminders (`ask` false), or ask the
+    /// person to let it (`ask` true).
+    #[tauri::command(async)]
+    pub fn reminders_allowed(reminders: tauri::State<'_, Reminders>, ask: bool) -> Res {
+        reminders.0.run_mobile_plugin::<Json>(if ask { "ask" } else { "allowed" }, json!({})).map_err(|e| e.to_string())
+    }
+
+    /// The colours behind the status bar and the navigation bar.
+    #[tauri::command(async)]
+    pub fn set_bars(look: tauri::State<'_, Look>, top: String, bottom: String, top_light: bool, bottom_light: bool) -> Res {
+        look.0
+            .run_mobile_plugin::<Json>("bars", json!({ "top": top, "bottom": bottom, "topLight": top_light, "bottomLight": bottom_light }))
+            .map_err(|e| e.to_string())
+    }
 
     /// Tell the phone what to say and when, with the app shut. `items` is a
     /// JSON list of titles and times, never an item's details.
@@ -81,7 +97,7 @@ mod device {
     #[tauri::command(async)]
     pub fn platform(keystore: tauri::State<'_, Keystore>) -> Res {
         let available = plugin(&keystore, "available", json!({})).is_ok_and(|r| r["available"] == true);
-        Ok(json!({ "device_lock": available, "share": true, "reminders": true, "notify": false }))
+        Ok(json!({ "device_lock": available, "share": true, "reminders": true, "notify": false, "bars": true }))
     }
 
     /// The phone's reminders are alarms it keeps itself; nothing to do here.
@@ -124,6 +140,18 @@ mod device {
     pub fn notify(app: tauri::AppHandle, title: String, body: String) -> Res {
         use tauri_plugin_notification::NotificationExt;
         app.notification().builder().title(title).body(body).show().map_err(|e| e.to_string())?;
+        Ok(json!({}))
+    }
+
+    /// A computer asks nothing before showing a notification.
+    #[tauri::command]
+    pub fn reminders_allowed(_ask: bool) -> Res {
+        Ok(json!({ "allowed": true }))
+    }
+
+    /// A computer's window has no bars of ours to colour.
+    #[tauri::command]
+    pub fn set_bars(_top: String, _bottom: String, _top_light: bool, _bottom_light: bool) -> Res {
         Ok(json!({}))
     }
 
@@ -239,6 +267,18 @@ pub fn run() {
                 })
                 .build(),
         )
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("look")
+                .setup(|_app, _api| {
+                    #[cfg(target_os = "android")]
+                    {
+                        let handle = _api.register_android_plugin("dev.topdrawer.app", "LookPlugin")?;
+                        _app.manage(device::Look(handle));
+                    }
+                    Ok(())
+                })
+                .build(),
+        )
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             // Development builds can be pointed at a scratch directory.
@@ -257,6 +297,8 @@ pub fn run() {
             device::save_file,
             device::take_file,
             device::set_reminders,
+            device::reminders_allowed,
+            device::set_bars,
             device::notify
         ])
         .run(tauri::generate_context!())
