@@ -135,6 +135,17 @@ jobs:
             echo "::error::The Android app asks for the internet permission."
             exit 1
           fi
+      - name: The library must load on phones with 16 KB memory pages
+        run: |
+          apk=app/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+          mkdir unpacked && unzip -q "$apk" 'lib/*/*.so' -d unpacked
+          for so in unpacked/lib/*/*.so; do
+            if readelf -lW "$so" | awk '/LOAD/ {print $NF}' | grep -qv -E '^0x(4000|10000)$'; then
+              echo "::error::$so is not laid out for 16 KB pages."
+              exit 1
+            fi
+          done
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
       - uses: actions/upload-artifact@v4
         with:
           name: topdrawer-Android
