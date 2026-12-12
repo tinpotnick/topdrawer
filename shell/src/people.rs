@@ -377,12 +377,28 @@ pub(crate) fn qr(text: &str) -> Json {
     json!(rows)
 }
 
-/// The core's reasons are written to follow "because"; make one a sentence.
+/// Why a file was refused, in plain words. The core's own reasons are for
+/// developers; none of them reaches the screen.
 fn say(error: ReceiveError) -> String {
-    let text = error.to_string();
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => format!("{}{}.", first.to_uppercase(), chars.as_str()),
-        None => text,
+    use ReceiveError::*;
+    match error {
+        NotABundle => "This is not a Top Drawer file, or it has been damaged on the way.",
+        // A real newer file is possible one day; a damaged or made-up file
+        // is far more likely, so both are said.
+        UnsupportedVersion(_) => "This file cannot be read. It was either damaged on the way, or made by a newer Top Drawer than this one.",
+        WrongSpace => "This file is for a space that is not on this device.",
+        OwnBundle => "This file was made by this device. It is for the other devices in the space.",
+        UnknownSender(_) => "This file is from a device this one has not heard of yet. Open a file from someone already in the space first.",
+        Superseded(_) => "This file is older than one already opened from the same device. Nothing in it is new.",
+        NoKey(_) => "This file cannot be opened yet. An earlier file from the same device has to be opened first.",
+        TooFarAhead(_) => "Too many files from that device have been missed to catch up. Ask for the space to be shared with this device again.",
+        Forged | BadOp { .. } | BadSignature { .. } | Conflict { .. } | KeyMismatch(_) => {
+            "This file did not pass its checks: it has been damaged or altered. Nothing was taken from it."
+        }
+        Removed(_) => "This file is from a device that has been removed from the space.",
+        NotAMember => "This device is no longer in that space.",
+        CannotRemoveSelf => "A device cannot remove itself.",
+        NotThisWelcome => "This file was made for a different device, or by someone other than the person whose code was read.",
     }
+    .to_string()
 }

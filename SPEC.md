@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.34 (2026-12-11). Everything here is open to change.
+Status: draft 0.35 (2026-12-12). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1141,6 +1141,15 @@ drive. Those all take a pasted file. So, decided 2026-12-11:
   `x-special/gnome-copied-files`), and *Show in folder*. The path stays on
   the Rust side. Copy is Linux only for now; dragging out was considered
   and left, copy being enough.
+  What is pasted is the file's location, and many Linux apps are sealed
+  off from most folders (Flatpak, Snap): found in use 2026-12-12, when
+  Slack refused a file saved under `/tmp` and Gmail in Chrome saw it as
+  empty. Downloads is the folder such apps are most often allowed to
+  read, so an encrypted file saved anywhere else is copied into Downloads
+  and that copy is what is put on the clipboard. An export, which is not
+  encrypted, is never copied about. To settle for Mac and Windows when
+  copy is built there; the fuller answer on Linux is the desktop's file
+  transfer portal, not yet looked at.
 - **In.** Three ways, all ending in the same place as *Open a file*:
   a file dragged onto the window; a file opened from the file manager
   (§10); and one found in Downloads. On drawing the list and on the window

@@ -1188,3 +1188,19 @@ fn changing_the_passphrase() {
     let mut thief = dir.shell();
     assert!(thief.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap_err().contains("cannot be opened"));
 }
+
+/// Found in use: a file with the right first four letters and nothing
+/// real after them was refused with "format version 244". What is said
+/// about a file that cannot be read has no numbers or jargon in it.
+#[test]
+fn a_file_that_only_looks_like_ours_is_refused_in_plain_words() {
+    let dir = Dir::new("lookalike");
+    let mut shell = dir.shell();
+    setup(&mut shell);
+    let mut bytes = b"TDR1".to_vec();
+    bytes.extend((0..4092u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8 | 0x80));
+    let data = b64(&bytes);
+    let said = shell.call("open_file", &json!({ "data": data }), NOW).unwrap_err();
+    assert!(said.contains("damaged") && !said.contains("version 2") && !said.contains("bundle"), "{said}");
+    assert_eq!(shell.call("peek_file", &json!({ "data": data }), NOW).unwrap()["wanted"], false);
+}

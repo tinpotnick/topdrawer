@@ -270,6 +270,7 @@ mod device {
         let path = last_saved(&app)?;
         #[cfg(target_os = "linux")]
         {
+            let path = reachable(&app, path);
             let uri = gtk::glib::filename_to_uri(&path, None).map_err(|e| e.to_string())?.to_string();
             app.run_on_main_thread(move || {
                 let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
@@ -289,6 +290,27 @@ mod device {
         {
             let _ = path;
             Err("Copying a file is not built for this kind of computer yet.".into())
+        }
+    }
+
+    /// A copy of the file where other apps can read it. Many apps on
+    /// Linux are sealed off from most folders (Flatpak, Snap) and are given
+    /// a file's location, not its contents, when it is pasted; Downloads is
+    /// the one folder nearly all of them may read. So an encrypted file
+    /// saved anywhere else is copied there first. A file that is not
+    /// encrypted (an export) is never copied about: it is handed over from
+    /// where the person put it.
+    #[cfg(target_os = "linux")]
+    fn reachable(app: &tauri::AppHandle, path: std::path::PathBuf) -> std::path::PathBuf {
+        let encrypted = path.extension().is_some_and(|e| e == "topdrawer");
+        let (Ok(downloads), Some(name)) = (app.path().download_dir(), path.file_name()) else { return path };
+        if !encrypted || path.starts_with(&downloads) {
+            return path;
+        }
+        let copy = downloads.join(name);
+        match std::fs::copy(&path, &copy) {
+            Ok(_) => copy,
+            Err(_) => path,
         }
     }
 

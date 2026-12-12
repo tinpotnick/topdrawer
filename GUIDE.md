@@ -417,7 +417,11 @@ hands, change the passwords it could see.
   anything else in the folder.
 - **Copy the file.** This puts the locked file on the clipboard, not what
   is inside it. Pasting it somewhere by mistake gives away nothing that
-  sending the file would not.
+  sending the file would not. If you saved the file somewhere other than
+  Downloads, Top Drawer also puts a copy of it in Downloads, because that
+  is where other apps are allowed to read from. It is locked like the
+  original and you can delete it once it is sent. An exported file, which
+  is not locked, is never copied this way.
 - **A file you have just shared from a phone.** Top Drawer keeps its own
   copy for a short while so the other app can read it: up to an hour for a
   backup or a file for another device (both locked), ten minutes for an
