@@ -89,6 +89,13 @@ There is nothing to download yet. To build it from source, see
 [DEVELOPING.md](DEVELOPING.md). Every push is tested and built for Linux,
 Mac, Windows and Android by the workflow in `.github/workflows`.
 
+## Support Top Drawer
+
+Top Drawer is free, with no subscription and nothing to sell, and it is
+made in spare time. If it is useful to your household, you can
+[buy me a coffee](https://buymeacoffee.com/tinpotnick), or star the
+repository and tell someone who keeps their passwords in a notebook.
+
 ## Licence
 
 MIT; see `LICENSE`.
