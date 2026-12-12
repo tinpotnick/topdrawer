@@ -113,6 +113,22 @@ Android (unlocks with fingerprint, face or the screen lock):
 The Android app asks for no network permission. A debug build can be
 screenshotted; a release build cannot.
 
+To try the release build as it would be installed, without admin rights
+(Linux): build the package and unpack it into your own account. The app
+then appears among your applications, and opening a `.topdrawer` file
+starts it.
+
+    cd app && npm run tauri build -- --bundles rpm
+    ../scripts/install-linux-user.sh
+    ../scripts/install-linux-user.sh --remove    # to take it off again
+
+A release build keeps its data in `~/.local/share/dev.topdrawer.app`,
+ignores `TOPDRAWER_DIR` and `TOPDRAWER_OUT`, saves to the real Downloads
+folder and runs as a single copy. The deb and rpm packages carry
+`app/src-tauri/linux/topdrawer.xml`, which tells the desktop what a
+`.topdrawer` file is; without it the launcher's claim to open them does
+nothing.
+
 To try pairing with two copies on one desktop, build once and run it
 twice with separate data (development builds only):
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Tells the desktop what a .topdrawer file is, so that opening one
+     starts Top Drawer. Installed to /usr/share/mime/packages. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-topdrawer">
+    <comment>Top Drawer file</comment>
+    <glob pattern="*.topdrawer"/>
+    <icon name="topdrawer-app"/>
+  </mime-type>
+</mime-info>

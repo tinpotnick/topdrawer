@@ -24,7 +24,14 @@
   "bundle": {
     "active": true,
     "fileAssociations": [
-      { "ext": ["topdrawer"], "name": "Top Drawer file", "mimeType": "application/x-topdrawer", "role": "Editor" }
+      {
+        "ext": [
+          "topdrawer"
+        ],
+        "name": "Top Drawer file",
+        "mimeType": "application/x-topdrawer",
+        "role": "Editor"
+      }
     ],
     "targets": "all",
     "icon": [
@@ -33,6 +40,20 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "category": "Utility",
+    "shortDescription": "The household's passwords, renewals and notes, shared without a server",
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/share/mime/packages/topdrawer.xml": "linux/topdrawer.xml"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/share/mime/packages/topdrawer.xml": "linux/topdrawer.xml"
+        }
+      }
+    }
   }
 }
