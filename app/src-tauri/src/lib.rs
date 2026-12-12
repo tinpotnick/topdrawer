@@ -84,6 +84,17 @@ mod device {
         files.0.run_mobile_plugin::<Json>("take", json!({})).map_err(|e| e.to_string())
     }
 
+    /// Hand one of the app's few known addresses to the phone's browser.
+    #[tauri::command(async)]
+    pub fn open_link(files: tauri::State<'_, Files>, which: String) -> Res {
+        let url = super::link(&which)?;
+        files.0.run_mobile_plugin::<Json>("view", json!({ "url": url })).map_err(|e| match e {
+            tauri::plugin::mobile::PluginInvokeError::InvokeRejected(r) => r.message.unwrap_or_else(|| "The link could not be opened.".into()),
+            other => other.to_string(),
+        })?;
+        Ok(json!({}))
+    }
+
     /// The share sheet is where a phone asks where a file should go.
     #[tauri::command]
     pub fn choose_place(_name: String) -> Res {
@@ -260,6 +271,13 @@ mod device {
     #[tauri::command(async)]
     pub fn show_saved(app: tauri::AppHandle) -> Res {
         tauri_plugin_opener::reveal_item_in_dir(last_saved(&app)?).map_err(|e| format!("The folder could not be opened: {e}."))?;
+        Ok(json!({}))
+    }
+
+    /// Hand one of the app's few known addresses to the browser.
+    #[tauri::command(async)]
+    pub fn open_link(which: String) -> Res {
+        tauri_plugin_opener::open_url(super::link(&which)?, None::<&str>).map_err(|e| format!("The link could not be opened: {e}."))?;
         Ok(json!({}))
     }
 
@@ -458,6 +476,23 @@ mod device {
     }
 }
 
+/// The only addresses the app will hand to a browser, by name: the window
+/// cannot ask for any other. The app itself connects to nothing.
+fn link(which: &str) -> Result<&'static str, String> {
+    match which {
+        "coffee" => Ok("https://buymeacoffee.com/tinpotnick"),
+        "project" => Ok("https://github.com/tinpotnick/topdrawer"),
+        "guide" => Ok("https://github.com/tinpotnick/topdrawer/blob/main/GUIDE.md"),
+        _ => Err("There is no such link.".into()),
+    }
+}
+
+/// What the About page says about this copy of the app.
+#[tauri::command]
+fn about() -> Res {
+    Ok(json!({ "version": env!("CARGO_PKG_VERSION") }))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -557,6 +592,8 @@ pub fn run() {
             device::bin_arrived,
             device::copy_saved,
             device::show_saved,
+            device::open_link,
+            about,
             device::take_file,
             device::set_reminders,
             device::reminders_allowed,

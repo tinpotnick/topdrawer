@@ -366,6 +366,18 @@ gets nothing new from then on, once your other devices have heard.
 The removed device keeps what it already had. If it could be in the wrong
 hands, change the passwords it could see.
 
+## About Top Drawer
+
+Under **This device**, the last row is **About Top Drawer**. It shows the
+version you have, and has links to this guide and to the project's page.
+
+Top Drawer is free and is made in spare time. If it is useful to you, the
+About page has a **Buy me a coffee** button. It is the only place in the
+app that mentions it, and nothing will ever remind you or ask.
+
+Each link shows the full address it leads to. Pressing one opens that
+address in your browser.
+
 ## What is protected, and what is not
 
 **Protected**
@@ -377,6 +389,10 @@ hands, change the passwords it could see.
   space can open them, so it is safe to send them by ordinary message or
   email.
 - The Android app has no permission to use the internet at all.
+- The links on the About page are opened by your browser, not by Top
+  Drawer. Top Drawer passes the browser the address and nothing else:
+  nothing about you or what you keep. Once the page is open you are on
+  that website, as with any link.
 
 **Not protected**
 

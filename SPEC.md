@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.35 (2026-12-12). Everything here is open to change.
+Status: draft 0.36 (2026-12-12). Everything here is open to change.
 
 ## 1. The idea
 
@@ -799,6 +799,26 @@ file under it.
 - Limits, stated in the guide: the earlier copy still opens the data as
   it was when copied; and on flash storage the replaced files may linger
   in unused blocks, beyond the app's reach.
+
+### 8.7 About, and saying thanks (built)
+
+Decided 2026-12-12: the app has an About page, the last row under *This
+device*: the version, a link to the guide, a link to the project, and one
+button, *Buy me a coffee*. Rules:
+
+- **It is the only place.** Nothing in a space, no strip, no prompt, no
+  reminder ever asks for money or thanks. A password safe that asks while
+  someone is looking up a login would be distrusted, rightly.
+- **The app still connects to nothing.** A button hands an address to the
+  browser (desktop: the system's opener; Android: a view intent, which
+  needs no permission). The window asks for a link by name (`coffee`,
+  `guide`, `project`) and the addresses are fixed on the Rust side, so the
+  interface cannot be made to open anything else.
+- **The address is shown in full** beside the button, so it is plain where
+  it leads before it is pressed.
+- Google Play has rules about payment outside its own billing; a link of
+  this kind is a grey area. Accepted risk: if Play objects, the button
+  comes out of the Play build.
 
 ## 9. Platform and "zero hosting" reality check
 

@@ -1,6 +1,6 @@
 // A wide window is laid out in columns; a narrow one is the phone's single
 // column (SPEC.md §13.7).
-import { test, expect, signIn, WIDE, PHONE } from './helpers.js';
+import { test, expect, signIn, fakeDesktop, strips, WIDE, PHONE } from './helpers.js';
 
 test.use({ viewport: WIDE });
 
@@ -67,7 +67,7 @@ test('what belongs to the device takes everything beside the first column', asyn
   await expect(page.locator('#layer .sheet h2')).toHaveText('This device');
   await expect(page.locator('#list')).toBeHidden();
   await expect(pressed).toHaveText('This device');
-  await expect(page.locator('#layer .sheet .row .title')).toHaveText(['Backup', 'Open a file', 'Import', 'Export', 'Change passphrase', 'Lock']);
+  await expect(page.locator('#layer .sheet .row .title')).toHaveText(['Backup', 'Open a file', 'Import', 'Export', 'Change passphrase', 'Lock', 'About Top Drawer']);
 
   // What is opened from it still belongs to it.
   await page.click('#layer .sheet .row:has-text("Export")');
@@ -162,4 +162,26 @@ test('the passphrase is changed from This device', async ({ page, device }) => {
   await page.fill('.gate form input', 'a better passphrase');
   await page.click('.gate form button[type=submit]');
   await expect(page.locator('#list .row .title')).toHaveText(['Bank', 'Films', 'Wifi']);
+});
+
+test('About says where its one button leads, and nothing else asks for anything', async ({ page, device }) => {
+  const d = await withItems(device);
+  await fakeDesktop(page);
+  await signIn(page, d);
+  // Nowhere in a space is there anything about paying or thanking.
+  expect(await page.innerText('body')).not.toMatch(/coffee|thanks|donat/i);
+  expect((await strips(page)).join(' ')).not.toMatch(/coffee|thanks|donat/i);
+
+  await page.click('.side-btn:has-text("This device")');
+  await page.click('#layer .sheet .row:has-text("About Top Drawer")');
+  const panel = page.locator('#layer .sheet');
+  await expect(panel.locator('h2')).toHaveText('About Top Drawer');
+  await expect(panel).toContainText('Version 9.9.9.');
+  // The address is on the screen in full before the button is pressed.
+  await expect(panel).toContainText('buymeacoffee.com/tinpotnick');
+  await panel.locator('button:has-text("Buy me a coffee")').click();
+  expect(await page.evaluate(() => window.__fake.opened)).toBe('coffee');
+  // The app asks for a link by name; it never passes an address across.
+  await panel.locator('.row:has-text("The guide")').click();
+  expect(await page.evaluate(() => window.__fake.opened)).toBe('guide');
 });

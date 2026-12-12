@@ -19,6 +19,11 @@ import app.tauri.plugin.Plugin
 import java.io.File
 
 @InvokeArg
+class ViewArgs {
+  lateinit var url: String
+}
+
+@InvokeArg
 class ShareArgs {
   lateinit var name: String
   lateinit var data: String
@@ -104,6 +109,20 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
     const val LARGEST = 16 * 1024 * 1024
     const val KEEP_LOCKED = 60L * 60 * 1000
     const val KEEP_PLAIN = 10L * 60 * 1000
+  }
+
+  /// Hand an address to whatever browser the phone uses. The app does not
+  /// fetch anything itself, and has no permission to.
+  @Command
+  fun view(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(ViewArgs::class.java)
+      val intent = Intent(Intent.ACTION_VIEW, Uri.parse(args.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      activity.startActivity(intent)
+      invoke.resolve(JSObject())
+    } catch (e: Exception) {
+      invoke.reject("There is no browser on this phone to open the link.")
+    }
   }
 
   @Command

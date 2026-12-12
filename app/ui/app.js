@@ -1050,12 +1050,50 @@ function deviceMenu() {
         h('span.text', null, h('div.title', null, 'Change passphrase'),
           h('div.sub.wrap', null, 'The one you type to unlock Top Drawer on this device.'))),
       h('button.row', { onclick: lock }, glyph('lock'),
-        h('span.text', null, h('div.title', null, 'Lock')))),
+        h('span.text', null, h('div.title', null, 'Lock'))),
+      h('button.row', { onclick: about }, glyph('note'),
+        h('span.text', null, h('div.title', null, 'About Top Drawer')))),
     h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
   // On a wide window, show in the first column that this is what is open.
   layer.dataset.menu = 'device';
   setSolo();
   if (isWide()) drawSide(history.state || {});
+}
+
+// The few addresses the app knows. They are shown in full, so it is plain
+// where a button leads; the app hands the address to the browser and
+// connects to nothing itself.
+const LINKS = {
+  coffee: 'buymeacoffee.com/tinpotnick',
+  guide: 'github.com/tinpotnick/topdrawer/blob/main/GUIDE.md',
+  project: 'github.com/tinpotnick/topdrawer',
+};
+async function openLink(which) {
+  try {
+    if (tauri) await platform('open_link', { which });
+    else window.open(`https://${LINKS[which]}`, '_blank', 'noopener');
+  } catch (err) {
+    toast(String(err));
+  }
+}
+
+/// Who made this, where the guide is, and one way to say thanks. Nothing
+/// anywhere else in the app asks for anything.
+async function about() {
+  let version = '';
+  try { version = tauri ? (await platform('about')).version : ''; } catch { version = ''; }
+  const link = (which, title) => h('button.row', { onclick: () => openLink(which) }, glyph(which === 'guide' ? 'note' : 'drawer'),
+    h('span.text', null, h('div.title', null, title), h('div.sub.wrap', null, LINKS[which])));
+  sheet('About Top Drawer',
+    h('p.soft', null, version ? `Version ${version}. ` : '', 'Free, with nothing to pay and nothing to sign up for. Anyone may read how it is made.'),
+    h('div.card', null,
+      link('guide', 'The guide'),
+      link('project', 'How it is made')),
+    h('h3', null, 'Saying thanks'),
+    h('p.soft', null, 'Top Drawer is made in spare time. If it is useful to your household, you can buy me a coffee. It opens in your browser at ', h('strong', null, LINKS.coffee), '.'),
+    h('div.actions', null,
+      h('button.btn', { type: 'button', onclick: closeSheet }, 'Close'),
+      h('button.btn.primary', { type: 'button', onclick: () => openLink('coffee') }, 'Buy me a coffee')));
 }
 
 /// A new passphrase for this device. Everything stored here is locked
