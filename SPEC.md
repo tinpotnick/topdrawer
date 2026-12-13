@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.36 (2026-12-12). Everything here is open to change.
+Status: draft 0.37 (2026-12-13). Everything here is open to change.
 
 ## 1. The idea
 
@@ -913,6 +913,91 @@ Still to verify on real devices:
   "Open in…" for it.
 - Practical size ceilings per transport (email ~20–25 MB is the tight one).
 
+### 9.2 Syncing over the home network (considered 2026-12-13; not built)
+
+The idea: the devices of a household are often on the same home network,
+so let them find each other there and swap their waiting files directly,
+as an option beside passing files by message.
+
+**Decided: not built.** Recorded in full because the question will come
+back, and because the answer depends on what is being synced.
+
+For it:
+
+- The protocol needs nothing new. A bundle is already encrypted and signed
+  (§6, §7.6), so whatever carries it needs no trust. A network link is one
+  more carrier for the same files; `core` would not change.
+- No third party sees even the encrypted file or the fact that one was
+  sent. Passing by WhatsApp or email tells that service who sent a Top
+  Drawer file to whom, and when.
+- Nothing to find in a chat, download and open. When it works it is one
+  press, or none.
+- It works with no internet connection at all, and for a person's own two
+  devices it saves sending a message to oneself.
+- No size ceiling from a mail or chat service (§9), which will matter
+  once attachments exist (§5.7).
+
+Against it:
+
+- **The Android permission.** Android has no permission for "the local
+  network only". Opening any connection, even to a laptop in the same
+  room, needs the full internet permission, which is given silently at
+  install and cannot be refused by the user. Today anyone can look at the
+  app's permissions and see that it cannot reach a network at all (§12).
+  With the permission, "it only talks to your own devices" is a promise
+  to be taken on trust, and every later fault in the app or in the
+  webview becomes a possible way out for what is in the store. For a
+  password safe that is the wrong trade. (Not checked: newer Android
+  versions appear to add a separate local-network prompt on top of the
+  internet permission, not in place of it.)
+- **Both devices must be open at once.** A phone app that is not on the
+  screen cannot listen. So in practice it is "is your app open? right,
+  press receive". Passing by message is send and forget: the file waits
+  in the chat until the other person next looks, at home or away. For a
+  household the network way is the fussier of the two, not the easier.
+  Listening in the background would need a service that runs all the
+  time and a standing notification, for an app that changes a few times
+  a week.
+- It only works at home. The message way still has to exist and be good,
+  so this is a second way to maintain, not a replacement.
+- Computers get in the way: Fedora refuses incoming connections by
+  default, Windows asks the user a firewall question, and guest networks
+  and some mesh routers stop devices seeing each other. Each of these
+  fails in a way a non-technical person cannot diagnose.
+- A listening port is new attack surface for anything else on the home
+  network, where today there is none.
+
+Ways to have it without the main app gaining the permission, should it
+be wanted later:
+
+1. A separate small companion app that holds the network permission and
+   only ever handles encrypted files, handing them to Top Drawer the way
+   a chat app does now. The main app stays provably offline and the
+   companion never holds a key. The preferred route if this is reopened.
+   It does not cure "both open at once".
+2. Bluetooth, which has its own permission and no internet access. Slow,
+   and awkward to make work alike on Linux, Mac and Windows.
+3. Between computers only, where no permission is in question. Misses
+   the phones, which is most of a household.
+
+What would change the answer:
+
+- Android gaining a local-network-only permission that does not bring
+  internet access with it.
+- Use showing that passing files is what stops people keeping in step,
+  after *Open with* and double-click (§9.1) have been made to work well.
+- Attachments large enough that mail and chat ceilings bite.
+
+A note for other uses of this protocol. The sync design (ops, bundles,
+merge; §4, §5) stands apart from the carrier, and the two objections that
+decide it here are particular to Top Drawer: the first matters because
+the content is secrets and the app's offline state is a selling point,
+the second because a household is rarely all in the app at once. For
+something less sensitive, or something people have open most of the day,
+both weaken, and a network carrier (alone or beside files) is a
+reasonable choice. The signing and encryption should stay either way:
+they are what let the carrier be untrusted.
+
 ## 10. Build plan
 
 Progress: slices 1 to 4 are built — `core/` and `cli/`, see DEVELOPING.md — and
@@ -995,7 +1080,8 @@ Chosen while building slice 3, open to being overruled:
 Chosen while building the app's first step, open to being overruled:
 
 - A space's name is each device's own, not shared (§4.4).
-- The Android app has no network permission (§9).
+- The Android app has no network permission (§9). Syncing over the home
+  network was weighed against this and declined (§9.2).
 - On Android the screen lock is accepted as well as a fingerprint or face;
   there is no separate app passphrase there.
 - Removing the phone's screen lock loses that device's copy (§4.4).
