@@ -12,6 +12,7 @@ mod exchange;
 mod generate;
 mod money;
 mod people;
+mod site;
 mod store;
 mod template;
 
@@ -222,6 +223,16 @@ impl<E: Entropy> Shell<E> {
                 let field = text(args, "field")?;
                 let value = item.value(&field).ok_or("That field has no value.")?;
                 Ok(json!(value.display()))
+            }
+            // The web address kept in a field, for the browser to be asked
+            // to open. Only what is stored can be opened, and only if it is
+            // plainly a web address.
+            "site" => {
+                let space = open.space(args)?;
+                let (_, item) = live_item(space, args)?;
+                let value = item.value(&text(args, "field")?).ok_or("That field has no value.")?;
+                let url = site::of(value).ok_or("That is not a web address.")?;
+                Ok(json!({ "url": url }))
             }
             // The code a setup key gives at this moment. The key stays here.
             "code" => {
@@ -726,6 +737,8 @@ fn item_view(space: &Replica, id: ItemId, item: &Item, today: Option<i64>) -> Js
                 // A secret is sent only when asked for by name ("reveal").
                 "value": if value.is_secret() { Json::Null } else { json!(value.display()) },
                 "days": days,
+                // Whether the browser can be asked to open it ("site").
+                "site": site::of(value).is_some(),
                 "changed": { "by": who(space, winner.stamp.replica), "at": winner.wall },
                 "edits": field.history().count(),
                 "conflicts": field.conflicts().len(),

@@ -1,6 +1,6 @@
 // Adding things on a phone: a made-up password, a verification code, and
 // what subscriptions come to.
-import { test, expect, signIn, PHONE } from './helpers.js';
+import { test, expect, signIn, fakeDesktop, PHONE } from './helpers.js';
 
 test.use({ viewport: PHONE });
 
@@ -80,4 +80,28 @@ test('subscription costs are amounts, and are added up', async ({ page, device }
   await expect(page.locator('.sheet .row:has-text("Gym") .sub')).toHaveText('It does not say how often it is paid.');
   await page.click('.sheet .row:has-text("Gym")');
   await expect(page.locator('.hero-item h1')).toHaveText('Gym');
+});
+
+test('a web address in an item is opened in the browser, by naming the item and not the address', async ({ page, device }) => {
+  const d = await device();
+  const space = await d.setUp();
+  const id = await d.add(space, 'login', { title: 'Shop', url: ['url', 'shop.example/account'], username: 'bob' });
+  await fakeDesktop(page);
+  await signIn(page, d);
+  await page.click('.row:has-text("Shop")');
+  await page.waitForSelector('.hero-item');
+  await expect(page.locator('button[aria-label^="Open "]')).toHaveCount(1);
+  await page.click('button[aria-label="Open Web address in your browser"]');
+  expect(await page.evaluate(() => window.__fake.site)).toEqual({ space, item: id, field: 'url' });
+  // The store gives the address for that field, made whole, and no other.
+  expect((await d.call('site', { space, item: id, field: 'url' })).url).toBe('https://shop.example/account');
+});
+
+test('a policy and a subscription have a web address to fill in', async ({ page, device }) => {
+  await signIn(page, await device());
+  for (const type of ['Policy', 'Subscription']) {
+    await addOf(page, type);
+    await expect(page.locator('form.edit [aria-label="Web address"]')).toBeVisible();
+    await page.goBack();
+  }
 });

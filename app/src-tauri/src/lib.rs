@@ -95,6 +95,19 @@ mod device {
         Ok(json!({}))
     }
 
+    /// Ask the phone's browser to open the web address kept in an item.
+    /// The window names the item and field; the address comes from the
+    /// store, which gives it only if it is plainly a web address.
+    #[tauri::command(async)]
+    pub fn open_site(app: tauri::State<'_, App>, files: tauri::State<'_, Files>, space: String, item: String, field: String) -> Res {
+        let url = super::site(&app, &space, &item, &field)?;
+        files.0.run_mobile_plugin::<Json>("view", json!({ "url": url })).map_err(|e| match e {
+            tauri::plugin::mobile::PluginInvokeError::InvokeRejected(r) => r.message.unwrap_or_else(|| "The web address could not be opened.".into()),
+            other => other.to_string(),
+        })?;
+        Ok(json!({}))
+    }
+
     /// The share sheet is where a phone asks where a file should go.
     #[tauri::command]
     pub fn choose_place(_name: String) -> Res {
@@ -278,6 +291,16 @@ mod device {
     #[tauri::command(async)]
     pub fn open_link(which: String) -> Res {
         tauri_plugin_opener::open_url(super::link(&which)?, None::<&str>).map_err(|e| format!("The link could not be opened: {e}."))?;
+        Ok(json!({}))
+    }
+
+    /// Ask the browser to open the web address kept in an item. The window
+    /// names the item and field; the address comes from the store, which
+    /// gives it only if it is plainly a web address.
+    #[tauri::command(async)]
+    pub fn open_site(app: tauri::State<'_, App>, space: String, item: String, field: String) -> Res {
+        let url = super::site(&app, &space, &item, &field)?;
+        tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| format!("The web address could not be opened: {e}."))?;
         Ok(json!({}))
     }
 
@@ -487,6 +510,13 @@ fn link(which: &str) -> Result<&'static str, String> {
     }
 }
 
+/// The web address kept in one field of an item, as the store gives it.
+fn site(app: &tauri::State<'_, App>, space: &str, item: &str, field: &str) -> Result<String, String> {
+    let args = json!({ "space": space, "item": item, "field": field });
+    let found = with(app, |shell| shell.call("site", &args, now()))?;
+    found["url"].as_str().map(str::to_string).ok_or_else(|| "That is not a web address.".into())
+}
+
 /// What the About page says about this copy of the app.
 #[tauri::command]
 fn about() -> Res {
@@ -593,6 +623,7 @@ pub fn run() {
             device::copy_saved,
             device::show_saved,
             device::open_link,
+            device::open_site,
             about,
             device::take_file,
             device::set_reminders,

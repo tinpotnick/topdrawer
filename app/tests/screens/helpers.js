@@ -113,6 +113,7 @@ export async function fakeDesktop(page, files = []) {
         case 'platform': return { files: true, copy_file: true };
         case 'about': return { version: '9.9.9' };
         case 'open_link': fake.opened = args.which; return {};
+        case 'open_site': fake.site = args; return {};
         case 'choose_place': return { chosen: true };
         case 'save_file': fake.saved.push(args.name); return { name: args.name, place: 'your Downloads folder' };
         case 'arrived': return { files: fake.files.map(({ name, at }) => ({ name, at })) };

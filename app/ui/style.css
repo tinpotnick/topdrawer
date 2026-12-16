@@ -293,6 +293,9 @@ input::placeholder, textarea::placeholder { color: var(--soft); opacity: 0.75; f
 /* ---- sheets ---- */
 
 #layer:empty { display: none; }
+/* The lock, drawn over a screen that is being kept for afterwards. */
+#cover:empty { display: none; }
+#cover { position: fixed; inset: 0; z-index: 30; overflow: auto; background: var(--page); padding: 20px max(24px, calc((100% - 600px) / 2)) 24px; animation: fade 0.2s; }
 #layer { position: fixed; inset: 0; z-index: 10; display: flex; align-items: flex-end; justify-content: center; background: rgb(0 0 0 / 42%); animation: fade 0.2s; }
 .sheet {
   width: 100%; max-width: 600px; max-height: 88dvh; overflow-y: auto;
@@ -395,6 +398,8 @@ form.edit { flex: 1; margin-top: 16px; }
 @media print {
   html, body, #app { background: #fff !important; color: #000 !important; }
   .no-print, #layer, #toast { display: none !important; }
+  /* Locked over a kept screen: none of it goes to paper. */
+  body:has(#cover:not(:empty)) > :not(#cover) { display: none !important; }
   .paper { padding: 0; }
   .paper .words li { background: none; border: 1px solid #999; }
 }

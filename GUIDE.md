@@ -33,6 +33,11 @@ other devices and the people you share with are not affected.
 Top Drawer locks itself after 5 minutes without a touch, or 2 minutes after
 you switch away from it.
 
+If it locks while you are part way through filling something in, nothing
+is lost. The unlock screen covers what you were doing, and says so. Unlock,
+and it is all there as you left it. This also means you can switch to
+another app to look something up for as long as you need.
+
 ## On a computer
 
 This guide describes the phone. On a computer, or any window wide enough,
@@ -94,6 +99,11 @@ between two kinds:
 
 Press **Another** until you like one, then **Use this**. Remember to change
 the password on the website too: Top Drawer only keeps it.
+
+**Opening a website.** Logins, policies and subscriptions have a **Web
+address** box. Once it is filled in, the item shows an arrow symbol beside
+the address: press it and the site opens in your browser. Top Drawer does
+not sign you in: copy the name and password across yourself.
 
 To find something, type in the search bar. To copy a detail, press the copy
 symbol beside it. A copied password is cleared from the clipboard after 30
@@ -389,6 +399,15 @@ address in your browser.
   space can open them, so it is safe to send them by ordinary message or
   email.
 - The Android app has no permission to use the internet at all.
+- When Top Drawer locks while you are part way through filling something
+  in, what you had typed is kept, hidden behind the unlock screen, until
+  you unlock or close the app. It is held in memory only, never saved
+  unprotected.
+- A web address you open from an item is opened by your browser, not by
+  Top Drawer. Top Drawer passes the browser that address and nothing
+  else. Your browser, and the site, will know you went there, as with any
+  site you visit. If an item came from someone else or from an import,
+  read the address before you press.
 - The links on the About page are opened by your browser, not by Top
   Drawer. Top Drawer passes the browser the address and nothing else:
   nothing about you or what you keep. Once the page is open you are on

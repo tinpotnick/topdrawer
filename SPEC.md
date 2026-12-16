@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.37 (2026-12-13). Everything here is open to change.
+Status: draft 0.38 (2026-12-16). Everything here is open to change.
 
 ## 1. The idea
 
@@ -247,6 +247,29 @@ would reuse sequence numbers (§5.6).
 The store locks when the app is started, when it has been in the background
 for two minutes, and after five minutes without use. The last is enforced
 on the Rust side as well as by the interface.
+
+**Locking never costs what was being typed** (found in use 2026-12-16: a
+policy took long enough to fill in that Save was refused with "Top Drawer
+is locked", and the only way on was to leave, unlock and type it again).
+Three rules:
+
+- *Typing is use.* The Rust side counts only what it is asked, and someone
+  filling in a form asks it nothing. While there are touches or keys the
+  interface tells it once a minute that someone is there (`status`).
+- *A form with something typed in it is covered, not thrown away.* When
+  the lock falls and a form has been typed into, the keys are dropped on
+  the Rust side as always, and the unlock screen is drawn over the top of
+  the screen, which can be neither seen nor reached. After unlocking the
+  cover goes and the form is as it was. With nothing typed, everything is
+  cleared from the window as before.
+- *Unlocking is offered wherever it is needed.* Any command refused
+  because the store is locked brings up the same cover; once unlocked, the
+  command is asked again and the person carries on.
+
+The cost, stated: while covered, what was typed (which may include a new
+password) and whatever else that screen showed stays in the window's
+memory. Before, a lock emptied the window. It is still gone when the app
+is closed. Nothing is written to disk.
 
 Two kinds of data with opposite needs:
 
@@ -816,6 +839,19 @@ button, *Buy me a coffee*. Rules:
   interface cannot be made to open anything else.
 - **The address is shown in full** beside the button, so it is plain where
   it leads before it is pressed.
+- **A web address kept in an item can be opened too** (2026-12-16), by a
+  button beside it. The window does not pass the address: it names the
+  space, item and field, and the Rust side takes the address from the
+  store (`site`). It is opened only if it is plainly a web address:
+  `http` or `https`, an ordinary host name, no name-and-password part
+  before the host (`bank.example@elsewhere.example` goes to elsewhere).
+  A field of the web address kind may leave off `https://`; plain text
+  must spell it out and be nothing but the address. So the interface can
+  open only what someone put in the drawer, and never a file, a script or
+  another app. Policies and subscriptions gained a *Web address* field
+  for this; logins had one. An address that arrived from another member
+  or an import is as trustworthy as they are: the address is shown in
+  full in the row before it is pressed.
 - Google Play has rules about payment outside its own billing; a link of
   this kind is a grey area. Accepted risk: if Play objects, the button
   comes out of the Play build.

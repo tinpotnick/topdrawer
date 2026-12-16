@@ -1204,3 +1204,38 @@ fn a_file_that_only_looks_like_ours_is_refused_in_plain_words() {
     assert!(said.contains("damaged") && !said.contains("version 2") && !said.contains("bundle"), "{said}");
     assert_eq!(shell.call("peek_file", &json!({ "data": data }), NOW).unwrap()["wanted"], false);
 }
+
+/// Only an address that is kept in an item can be handed to the browser,
+/// and only if it is plainly a web address.
+#[test]
+fn a_web_address_in_an_item_can_be_opened_and_nothing_else() {
+    let dir = Dir::new("site");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    let id = add(&mut shell, &space, "login", &[
+        ("title", "text", "Shop"),
+        ("url", "url", "shop.example/account"),
+        ("username", "text", "bob"),
+        ("password", "secret", "https://not.this.example"),
+        ("notes", "text", "https://help.shop.example"),
+    ]);
+    let item = shell.call("item", &json!({ "space": space, "item": id }), NOW).unwrap();
+    assert_eq!(field(&item, "url")["site"], true);
+    assert_eq!(field(&item, "notes")["site"], true);
+    assert_eq!(field(&item, "username")["site"], false);
+    assert_eq!(field(&item, "password")["site"], false);
+    let ask = |shell: &mut Shell<OsEntropy>, name: &str| shell.call("site", &json!({ "space": space, "item": id, "field": name }), NOW);
+    assert_eq!(ask(&mut shell, "url").unwrap()["url"], "https://shop.example/account");
+    assert_eq!(ask(&mut shell, "username").unwrap_err(), "That is not a web address.");
+    assert_eq!(ask(&mut shell, "password").unwrap_err(), "That is not a web address.");
+
+    // A policy and a subscription have somewhere to keep one too.
+    for kind in ["policy", "subscription"] {
+        let id = add(&mut shell, &space, kind, &[("title", "text", "Cover"), ("url", "url", "insurer.example")]);
+        let item = shell.call("item", &json!({ "space": space, "item": id }), NOW).unwrap();
+        assert_eq!(field(&item, "url")["label"], "Web address");
+        assert_eq!(field(&item, "url")["site"], true);
+    }
+    shell.call("lock", &json!({}), NOW).unwrap();
+    assert_eq!(ask(&mut shell, "url").unwrap_err(), "Top Drawer is locked.");
+}

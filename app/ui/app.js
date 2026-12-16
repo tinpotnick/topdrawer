@@ -3,7 +3,7 @@
 
 const tauri = window.__TAURI__;
 
-async function call(command, args = {}) {
+async function ask(command, args = {}) {
   if (tauri) return tauri.core.invoke('call', { command, args });
   // Development bridge (shell/examples/bridge.rs).
   const reply = await (await fetch('/call', { method: 'POST', body: JSON.stringify({ command, args }) })).json();
@@ -11,20 +11,43 @@ async function call(command, args = {}) {
   return reply.ok;
 }
 
+// What is asked while locked, or to unlock: never a reason to ask to unlock.
+const AT_THE_DOOR = ['status', 'lock', 'unlock', 'setup', 'platform', 'device_unlock', 'device_setup'];
+
+/// Whatever is asked for, if the store turns out to have locked itself in
+/// the meantime, the person is asked to unlock and it is asked again.
+/// Nothing they had typed is lost for it.
+async function unlocked(command, work) {
+  try {
+    return await work();
+  } catch (err) {
+    if (!overview || AT_THE_DOOR.includes(command) || !String(err).includes('Top Drawer is locked')) throw err;
+    await unlockOver();
+    return work();
+  }
+}
+
+const call = (command, args = {}) => unlocked(command, () => ask(command, args));
+
 /// Things only the platform layer can do; absent in the development bridge.
 async function platform(command, args = {}) {
   if (!tauri) throw 'Not available here.';
-  return tauri.core.invoke(command, args);
+  return unlocked(command, () => tauri.core.invoke(command, args));
 }
 
 const LOCK_AFTER_HIDDEN_MS = 2 * 60 * 1000;
 const LOCK_AFTER_IDLE_MS = 5 * 60 * 1000;
+// The store locks itself when it has been asked nothing for five minutes.
+// Someone typing asks it nothing, so it is told now and then that they are
+// still here.
+const STILL_HERE_MS = 60 * 1000;
 const CLEAR_CLIPBOARD_MS = 30 * 1000;
 
 const app = document.getElementById('app');
 const layer = document.getElementById('layer');
 const side = document.getElementById('side');
 const listPane = document.getElementById('list');
+const cover = document.getElementById('cover');
 
 // On a wide window (a computer, a tablet on its side) the screen is laid
 // out in columns: spaces and the device's own actions, then what is in the
@@ -81,6 +104,7 @@ const ICONS = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 018 0v3"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  open: '<path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 01-2 2H6a2 2 0 01-2-2V8a2 2 0 012-2h4"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9"/>',
   eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M3 3l18 18M10.6 5.7A9.5 9.5 0 0112 5.5C18.4 5.5 22 12 22 12a17 17 0 01-3.2 4M6.3 6.3C3.6 8.2 2 12 2 12s3.6 6.5 10 6.5c1.5 0 2.8-.3 4-.8"/><path d="M9.9 9.9a3 3 0 004.2 4.2"/>',
@@ -396,7 +420,7 @@ function sheet(title, ...content) {
 }
 
 layer.addEventListener('click', (e) => { if (e.target === layer && !isWide()) closeSheet(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !unlocking) closeSheet(); });
 
 /// Run a form's work with its button disabled, showing any error in place.
 function submit(form, errorLine, work) {
@@ -497,6 +521,7 @@ function go(screen, params = {}, replace = false) {
 }
 
 async function render() {
+  typed = false;
   closeSheet();
   const state = history.state?.screen ? history.state : { screen: 'home' };
   try {
@@ -539,7 +564,7 @@ document.addEventListener('keydown', (e) => {
   else if (key === 'l') { e.preventDefault(); lock(); }
 });
 
-window.addEventListener('popstate', () => { if (overview) { motion = 'back'; render(); } });
+window.addEventListener('popstate', () => { if (overview && !unlocking) { motion = 'back'; render(); } });
 
 // ---- reminders with the app shut --------------------------------------------
 
@@ -592,6 +617,7 @@ async function setReminders() {
 
 async function start() {
   overview = null;
+  typed = false;
   closeSheet();
   const status = await call('status');
   if (status.state === 'open') return render();
@@ -641,36 +667,72 @@ function showSetup() {
   person.focus();
 }
 
-function showLock(kind) {
+/// What unlocks this device: a button for its own lock, or a box for the
+/// passphrase. `then` runs once it is open.
+function unlockWith(kind, then) {
   const errorLine = h('p.error');
   if (kind === 'device') {
     const unlock = async () => {
       errorLine.textContent = '';
       try {
         await platform('device_unlock');
-        await render();
+        await then();
       } catch (err) {
         errorLine.textContent = String(err);
       }
     };
-    gate(h('h1', null, 'Top Drawer'), errorLine, h('button.btn.primary.wide', { onclick: unlock }, 'Unlock'));
-    unlock();
-    return;
+    return { content: [errorLine, h('button.btn.primary.wide', { onclick: unlock }, 'Unlock')], begin: unlock };
   }
   const [passField, pass] = input('Passphrase', { type: 'password', autocomplete: 'current-password' });
   const form = h('form', null, passField, errorLine, h('button.btn.primary.wide', { type: 'submit' }, 'Unlock'));
   submit(form, errorLine, async () => {
-    await call('unlock', { passphrase: pass.value });
-    await render();
+    await ask('unlock', { passphrase: pass.value });
+    await then();
   });
-  gate(h('h1', null, 'Top Drawer'), form);
-  pass.focus();
+  return { content: [form], begin: () => pass.focus() };
+}
+
+function showLock(kind) {
+  const { content, begin } = unlockWith(kind, render);
+  gate(h('h1', null, 'Top Drawer'), ...content);
+  begin();
+}
+
+// Something has been typed into a form since the screen was drawn.
+let typed = false;
+document.addEventListener('input', (e) => { if (e.target.closest?.('form')) typed = true; });
+const unsaved = () => typed && !!document.querySelector('#app form, #layer form');
+
+// Set while the lock is drawn over a screen that is being kept.
+let unlocking = null;
+
+/// Lock over the top of what is on screen, and take the cover away again
+/// once unlocked: for when something half typed would otherwise be lost.
+/// Nothing underneath can be seen or reached meanwhile.
+function unlockOver() {
+  if (unlocking) return unlocking;
+  const under = [side, listPane, app, layer];
+  unlocking = (async () => {
+    for (const part of under) part.inert = true;
+    const { lock: kind } = await ask('status');
+    await new Promise((resolve) => {
+      const { content, begin } = unlockWith(kind, resolve);
+      cover.replaceChildren(h('div.gate', null, h('div.mark', null, icon('drawer', 44)), h('h1', null, 'Top Drawer'),
+        h('p', null, 'What you were doing is still here.'), ...content));
+      begin();
+    });
+    cover.replaceChildren();
+    for (const part of under) part.inert = false;
+    unlocking = null;
+    touched();
+  })();
+  return unlocking;
 }
 
 async function lock() {
-  if (!overview) return;
-  await call('lock');
-  start();
+  if (!overview || unlocking) return;
+  await ask('lock');
+  if (unsaved()) unlockOver(); else start();
 }
 
 let hiddenAt = 0;
@@ -684,11 +746,17 @@ document.addEventListener('visibilitychange', () => {
   // Coming back may be because a file was opened with the app.
   if (!document.hidden) { inboxDue = true; checkInbox(); }
 });
+let toldHere = 0;
 function touched() {
   clearTimeout(idleTimer);
   idleTimer = setTimeout(lock, LOCK_AFTER_IDLE_MS);
+  if (overview && !unlocking && Date.now() - toldHere > STILL_HERE_MS) {
+    toldHere = Date.now();
+    ask('status').catch(() => {});
+  }
 }
-for (const event of ['pointerdown', 'keydown']) document.addEventListener(event, touched, { passive: true });
+// `input` as well: an on-screen keyboard does not always report its keys.
+for (const event of ['pointerdown', 'keydown', 'input']) document.addEventListener(event, touched, { passive: true });
 
 // ---- home: spaces and their items ------------------------------------------
 
@@ -1927,6 +1995,10 @@ async function showItem({ space, item: id }) {
     return h('div.value-row', null,
       h('div.text', null, h('div.label', null, f.label), value, meta.length > 0 && h('div.meta', null, meta)),
       eye,
+      // Only in the app itself, which can ask the device's browser.
+      tauri && f.site && h('button.icon-btn', { 'aria-label': `Open ${f.label} in your browser`, onclick: async () => {
+        try { await platform('open_site', { space, item: id, field: f.name }); } catch (err) { toast(String(err)); }
+      } }, icon('open', 20)),
       h('button.icon-btn', { 'aria-label': `Copy ${f.label}`, onclick: async () => {
         copy(f.kind === 'secret' ? await reveal() : f.value, f.kind === 'secret');
       } }, icon('copy', 20)));
