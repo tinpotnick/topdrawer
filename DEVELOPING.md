@@ -210,6 +210,15 @@ permission.
 Not yet done there: signing for any platform, release builds for Android,
 and iOS. The Mac and Windows builds have never been run on a real machine.
 
+## Shortcuts
+
+With [just](https://just.systems) installed:
+
+- `just test` runs both test suites.
+- `just stats` shows how the project is being found on GitHub: release
+  downloads, views and clones for the last 14 days, referrers and stars.
+  It needs the GitHub CLI (`gh`), logged in as someone who can push here.
+
 ## User guide
 
 `GUIDE.md` is the guide for people using the app. It is kept in step with the
