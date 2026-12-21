@@ -17,12 +17,19 @@ pub const RENEWED: &str = "renewed";
 /// The id of the login item, in the same space, that holds the sign-in.
 pub const ACCOUNT: &str = "account";
 pub const REMIND: &str = "remind";
+/// Present on an item kept at the top of its space's list.
+pub const PINNED: &str = "pinned";
 
 /// Fields the interface never lists among an item's details.
-pub const HIDDEN: &[&str] = &[CLOSED, CLOSED_WHY, RENEWED, ACCOUNT];
+pub const HIDDEN: &[&str] = &[CLOSED, CLOSED_WHY, RENEWED, ACCOUNT, PINNED];
 
 pub fn is_closed(item: &Item) -> bool {
     item.value(CLOSED).is_some()
+}
+
+/// Pinned to the top of the list. Something closed is in Old, not pinned.
+pub fn is_pinned(item: &Item) -> bool {
+    item.value(PINNED).is_some() && !is_closed(item)
 }
 
 pub fn closed(item: &Item) -> Json {

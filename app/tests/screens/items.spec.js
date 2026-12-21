@@ -105,3 +105,35 @@ test('a policy and a subscription have a web address to fill in', async ({ page,
     await page.goBack();
   }
 });
+
+test('an item is pinned to the top from its menu, and unpinned again', async ({ page, device }) => {
+  const d = await device();
+  const space = await d.setUp();
+  await d.add(space, 'login', { title: 'Apples' });
+  await d.add(space, 'policy', { title: 'Car insurance' });
+  await d.add(space, 'note', { title: 'Zoo pass' });
+  await signIn(page, d);
+  const headings = () => page.$$eval('.lists > h2', (h) => h.map((x) => x.textContent));
+  const titles = () => page.$$eval('.lists .row .title', (t) => t.map((x) => x.textContent));
+  expect(await headings()).toEqual(['In Mine']);
+
+  await page.click('.row:has-text("Zoo pass")');
+  await page.click('button[aria-label="More for Zoo pass"]');
+  await page.click('.sheet .row:has-text("Pin to the top")');
+  await page.goBack();
+  await expect(page.locator('.lists > h2').first()).toHaveText('Pinned');
+  expect(await headings()).toEqual(['Pinned', 'Everything else']);
+  expect(await titles()).toEqual(['Zoo pass', 'Apples', 'Car insurance']);
+
+  // Searching looks in both lists, and shows only the ones with a match.
+  await page.fill('input[type=search]', 'car');
+  expect(await headings()).toEqual(['Everything else']);
+  await page.fill('input[type=search]', '');
+
+  await page.click('.row:has-text("Zoo pass")');
+  await page.click('button[aria-label="More for Zoo pass"]');
+  await page.click('.sheet .row:has-text("Unpin")');
+  await page.goBack();
+  await expect(page.locator('.lists > h2')).toHaveText(['In Mine']);
+  expect(await titles()).toEqual(['Apples', 'Car insurance', 'Zoo pass']);
+});

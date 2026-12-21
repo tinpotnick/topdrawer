@@ -1239,3 +1239,45 @@ fn a_web_address_in_an_item_can_be_opened_and_nothing_else() {
     shell.call("lock", &json!({}), NOW).unwrap();
     assert_eq!(ask(&mut shell, "url").unwrap_err(), "Top Drawer is locked.");
 }
+
+/// Pinned items come first in the list, for everyone in the space.
+#[test]
+fn pinned_items_come_first_for_everyone() {
+    let (dir_b, dir_a) = (Dir::new("pin-bob"), Dir::new("pin-alice"));
+    let (mut bob, mut alice) = (dir_b.shell(), dir_a.shell());
+    let space = setup_as(&mut bob, "Bob", "Phone");
+    setup_as(&mut alice, "Alice", "Phone");
+    add(&mut bob, &space, "login", &[("title", "text", "Apples")]);
+    let car = add(&mut bob, &space, "policy", &[("title", "text", "Car insurance")]);
+    let zoo = add(&mut bob, &space, "note", &[("title", "text", "Zoo pass")]);
+    let titles = |shell: &mut Shell<OsEntropy>| -> Vec<(String, bool)> {
+        let list = shell.call("space", &json!({ "space": space }), NOW).unwrap();
+        list["items"].as_array().unwrap().iter().map(|i| (text(&i["title"]), i["pinned"].as_bool().unwrap())).collect()
+    };
+    let pin = |shell: &mut Shell<OsEntropy>, item: &str, pinned: bool| {
+        shell.call("pin_item", &json!({ "space": space, "item": item, "pinned": pinned }), NOW).unwrap();
+    };
+    pin(&mut bob, &zoo, true);
+    pin(&mut bob, &car, true);
+    let pinned_first = vec![("Car insurance".to_string(), true), ("Zoo pass".to_string(), true), ("Apples".to_string(), false)];
+    assert_eq!(titles(&mut bob), pinned_first);
+    let item = bob.call("item", &json!({ "space": space, "item": car }), NOW).unwrap();
+    assert_eq!(item["pinned"], true);
+    // It is not one of the item's details.
+    assert!(item["fields"].as_array().unwrap().iter().all(|f| f["name"] != "pinned"));
+
+    // The other person sees the same order once the file has crossed.
+    pair(&mut bob, &space, &mut alice, None);
+    assert_eq!(titles(&mut alice), pinned_first);
+
+    // Unpinned by one, unpinned for both.
+    pin(&mut alice, &zoo, false);
+    carry(&mut alice, &mut bob, &space);
+    assert_eq!(titles(&mut bob)[1], ("Apples".to_string(), false));
+
+    // Something no longer needed goes to Old, and is not pinned there.
+    bob.call("close_item", &json!({ "space": space, "item": car, "today": "2026-12-21" }), NOW).unwrap();
+    let list = bob.call("space", &json!({ "space": space }), NOW).unwrap();
+    assert_eq!(list["old"][0]["pinned"], false);
+    assert!(titles(&mut bob).iter().all(|(_, pinned)| !pinned));
+}
