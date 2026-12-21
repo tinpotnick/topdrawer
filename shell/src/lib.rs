@@ -303,6 +303,22 @@ impl<E: Entropy> Shell<E> {
                 }
                 Ok(Json::Null)
             }
+            // Kept at the top of the list, for everyone in the space: it is
+            // a field of the item like any other, so it travels with it.
+            "pin_item" => {
+                let pinned = args.get("pinned").and_then(Json::as_bool).ok_or("Missing \"pinned\".")?;
+                let space = open.space_mut(args)?;
+                let (id, item) = live_item(space, args)?;
+                if pinned != item.value(cover::PINNED).is_some() {
+                    if pinned {
+                        space.set_field(id, cover::PINNED, Value::Int(1), now);
+                    } else {
+                        space.del_field(id, cover::PINNED, now);
+                    }
+                    open.persist(store, entropy, id_of(args, "space")?)?;
+                }
+                Ok(Json::Null)
+            }
             "delete_item" => {
                 let space = open.space_mut(args)?;
                 let (id, _) = live_item(space, args)?;
@@ -676,7 +692,7 @@ fn who(space: &Replica, replica: ReplicaId) -> Json {
 }
 
 fn space_view(space: &Replica, name: &str, today: Option<i64>) -> Json {
-    let mut items: Vec<(String, bool, Json)> = space
+    let mut items: Vec<((bool, String), bool, Json)> = space
         .state()
         .items()
         .map(|(id, item)| {
@@ -689,10 +705,12 @@ fn space_view(space: &Replica, name: &str, today: Option<i64>) -> Json {
                 "summary": summary(item),
                 "due": due(item, today).map(|d| d.json()),
                 "conflict": item.fields().any(|(_, f)| !f.conflicts().is_empty()),
+                "pinned": cover::is_pinned(item),
             });
-            (title.to_lowercase(), cover::is_closed(item), view)
+            ((!cover::is_pinned(item), title.to_lowercase()), cover::is_closed(item), view)
         })
         .collect();
+    // Pinned first, then by title.
     items.sort_by(|a, b| a.0.cmp(&b.0));
     let (old, items): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| i.1);
     json!({
@@ -756,6 +774,7 @@ fn item_view(space: &Replica, id: ItemId, item: &Item, today: Option<i64>) -> Js
         "closing": known.map_or("", |t| t.closing),
         "remind": cover::remind_days(item),
         "closed": cover::closed(item),
+        "pinned": cover::is_pinned(item),
         "previous": cover::previous(item),
         "account": cover::account(space, item),
         "used_by": cover::used_by(space, id),

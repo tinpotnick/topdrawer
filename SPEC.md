@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.38 (2026-12-16). Everything here is open to change.
+Status: draft 0.39 (2026-12-21). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1707,3 +1707,23 @@ shows it.
   never a password).
 - The old password is still in the field's history after a new one is
   saved, as with any edit.
+
+## 18. Pinned items (built 2026-12-21)
+
+Any item can be pinned from its menu (*Pin to the top*, *Unpin*). Pinned
+items are listed first in their space under the heading *Pinned*, in title
+order, with the rest below under *Everything else*. Search looks in both.
+
+- **Pinned for everyone in the space.** The pin is an ordinary field of
+  the item with a reserved name (`pinned`), like `closed` (§14), so it
+  crosses in the next file and merges like any other edit. Chosen over a
+  pin kept on each device because a person's phone and computer should
+  agree, and because what a household reaches for most (the car
+  insurance, the wifi password) is usually the same for all of them. The
+  cost: one person cannot pin something for themselves alone. Open to
+  being overruled.
+- The field is not shown among an item's details and is left out of
+  exports.
+- An item that is no longer needed goes to Old as before and is not shown
+  as pinned there; if it is reopened, it is pinned again.
+- Moving a pinned item to another space keeps it pinned there.

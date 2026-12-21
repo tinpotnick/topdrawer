@@ -494,7 +494,7 @@ fn cxf_item(id: ItemId, item: &topdrawer_core::Item) -> Json {
     // Everything else goes as named details, so nothing is left behind.
     let rest: Vec<Json> = item
         .fields()
-        .filter(|(name, _)| !used.contains(name) && *name != cover::RENEWED && *name != cover::ACCOUNT)
+        .filter(|(name, _)| !used.contains(name) && *name != cover::RENEWED && *name != cover::ACCOUNT && *name != cover::PINNED)
         .filter_map(|(name, field)| {
             let value = field.value()?;
             let label = known.and_then(|t| t.fields.iter().find(|f| f.name == name)).map_or(name, |f| f.label);

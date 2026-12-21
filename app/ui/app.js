@@ -105,6 +105,7 @@ const ICONS = {
   back: '<path d="M15 5l-7 7 7 7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   open: '<path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 01-2 2H6a2 2 0 01-2-2V8a2 2 0 012-2h4"/>',
+  pin: '<path d="M9 4h6l-1 6 3 3v2H7v-2l3-3zM12 15v6"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9"/>',
   eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M3 3l18 18M10.6 5.7A9.5 9.5 0 0112 5.5C18.4 5.5 22 12 22 12a17 17 0 01-3.2 4M6.3 6.3C3.6 8.2 2 12 2 12s3.6 6.5 10 6.5c1.5 0 2.8-.3 4-.8"/><path d="M9.9 9.9a3 3 0 004.2 4.2"/>',
@@ -940,21 +941,29 @@ async function showHome(state = {}) {
         : 'No costs to add up yet')),
     h('span.chev', null, icon('next', 20)));
 
-  const rows = h('div.card');
+  // Pinned items have a list of their own above the rest.
+  const anyPinned = list.items.some((it) => it.pinned);
+  const restName = anyPinned ? 'Everything else' : coming ? 'Everything' : `In ${space.name}`;
+  const rows = h('div.lists');
   const drawRows = (filter) => {
     const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
     const shown = list.items.filter((it) => {
       const text = `${it.title} ${it.summary || ''}`.toLowerCase();
       return words.every((w) => text.includes(w));
     });
-    rows.replaceChildren(...shown.map((it) => h('button.row', {
+    const card = (items) => h('div.card', null, items.map((it) => h('button.row', {
       'aria-current': String(it.id === state.item),
       onclick: () => openItem(space.id, it.id),
     }, glyph(it.type),
       h('span.text', null, h('div.title', null, it.title), it.summary && h('div.sub', null, it.summary)),
       it.conflict ? h('span.tag.clash', null, 'Check') : it.due && it.due.level !== 'none' && dueTag(it.due, true),
       h('span.chev', null, icon('next', 20)))));
-    if (shown.length === 0) rows.append(h('div.empty', null, 'Nothing matches.'));
+    const pinned = shown.filter((it) => it.pinned);
+    const rest = shown.filter((it) => !it.pinned);
+    rows.replaceChildren(
+      ...(pinned.length > 0 ? [h('h2', null, 'Pinned'), card(pinned)] : []),
+      ...(rest.length > 0 ? [h('h2', null, restName), card(rest)] : []));
+    if (shown.length === 0) rows.append(h('div.card', null, h('div.empty', null, 'Nothing matches.')));
   };
 
   const search = h('input', {
@@ -970,7 +979,7 @@ async function showHome(state = {}) {
       'Add an insurance policy, a login, a passport number or a note.');
   } else {
     drawRows(search.value);
-    body = [h('h2', null, coming ? 'Everything' : `In ${space.name}`), rows];
+    body = rows;
   }
   const old = list.old.length > 0 && h('button.link.center.old', { onclick: () => oldSheet(space, list.old) }, `Old (${list.old.length})`);
 
@@ -2046,6 +2055,14 @@ async function showItem({ space, item: id }) {
         h('span.text', null, h('div.title', null, keep ? 'Keep, and ask again later' : item.closing === 'renew' ? 'Renew' : 'Done, set the next date'))),
       !item.closed && h('button.row', { onclick: keep ? cancel : stop }, glyph('undo'),
         h('span.text', null, h('div.title', null, keep ? 'Cancel it' : 'No longer needed'))),
+      !item.closed && h('button.row', { onclick: async () => {
+        await call('pin_item', { ...at, pinned: !item.pinned });
+        closeSheet();
+        toast(item.pinned ? 'Unpinned' : 'Pinned to the top');
+        render();
+      } }, glyph('pin'),
+        h('span.text', null, h('div.title', null, item.pinned ? 'Unpin' : 'Pin to the top'),
+          h('div.sub', null, item.pinned ? 'It goes back among the rest.' : 'It stays first in the list, on every device in this space.'))),
       others.length > 0 && h('button.row', { onclick: () => moveSheet(space, item, others) }, glyph('move'),
         h('span.text', null, h('div.title', null, 'Move to another space'))),
       h('button.row', { onclick: remove }, glyph('bin'),

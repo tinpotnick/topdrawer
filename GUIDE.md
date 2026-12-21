@@ -105,6 +105,11 @@ address** box. Once it is filled in, the item shows an arrow symbol beside
 the address: press it and the site opens in your browser. Top Drawer does
 not sign you in: copy the name and password across yourself.
 
+**Pinning.** To keep something at the top of the list, open it, press
+**⋯**, and choose **Pin to the top**. Pinned things are listed first, under
+**Pinned**. In a shared space it is pinned for everyone, on all their
+devices, once your next file reaches them. **Unpin** is in the same place.
+
 To find something, type in the search bar. To copy a detail, press the copy
 symbol beside it. A copied password is cleared from the clipboard after 30
 seconds.
