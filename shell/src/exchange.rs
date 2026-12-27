@@ -18,7 +18,9 @@ use topdrawer_core::{Entropy, ItemId, Replica, Value};
 
 const NOT_KNOWN: &str = "That file is not one Top Drawer can bring things in from. It reads Credential Exchange files, 1Password's .1pux, and the CSV list of passwords that browsers and password managers save.";
 /// The name our own details travel under in a Credential Exchange file.
-const OURS: &str = "dev.topdrawer.item";
+const OURS: &str = "uk.co.tinpot.topdrawer.item";
+/// The name used before the app's identifier was settled; still read.
+const OURS_BEFORE: &str = "dev.topdrawer.item";
 
 /// One thing to bring in.
 #[derive(Debug, Default)]
@@ -344,7 +346,7 @@ fn read_cxf(bytes: &[u8]) -> Res<Found> {
         let empty = Vec::new();
         let creds = item.get("credentials").and_then(Json::as_array).unwrap_or(&empty);
         let types: Vec<&str> = creds.iter().map(|c| s(c, "type")).collect();
-        let ours = item.get("extensions").and_then(Json::as_array).and_then(|x| x.iter().find(|x| s(x, "name") == OURS));
+        let ours = item.get("extensions").and_then(Json::as_array).and_then(|x| x.iter().find(|x| [OURS, OURS_BEFORE].contains(&s(x, "name"))));
         let kind = match ours {
             Some(x) if template(Some(s(x, "type"))).is_some() => s(x, "type"),
             _ if types.iter().any(|t| ["basic-auth", "totp"].contains(t)) => "login",

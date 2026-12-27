@@ -122,7 +122,7 @@ starts it.
     ../scripts/install-linux-user.sh
     ../scripts/install-linux-user.sh --remove    # to take it off again
 
-A release build keeps its data in `~/.local/share/dev.topdrawer.app`,
+A release build keeps its data in `~/.local/share/uk.co.tinpot.topdrawer`,
 ignores `TOPDRAWER_DIR` and `TOPDRAWER_OUT`, saves to the real Downloads
 folder and runs as a single copy. The deb and rpm packages carry
 `app/src-tauri/linux/topdrawer.xml`, which tells the desktop what a

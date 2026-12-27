@@ -1,4 +1,4 @@
-package dev.topdrawer.app
+package uk.co.tinpot.topdrawer
 
 import android.Manifest
 import android.app.Activity

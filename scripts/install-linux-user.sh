@@ -8,7 +8,7 @@
 #   ../scripts/install-linux-user.sh            # install
 #   ../scripts/install-linux-user.sh --remove   # take it off again
 #
-# Removing leaves the app's data (~/.local/share/dev.topdrawer.app) alone.
+# Removing leaves the app's data (~/.local/share/uk.co.tinpot.topdrawer) alone.
 set -eu
 share="$HOME/.local/share"
 if [ "${1:-}" = "--remove" ]; then
