@@ -14,6 +14,20 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// The key a release is signed with is never kept in the repository. It is
+// named either in keystore.properties beside this project (on the
+// developer's own computer) or in the environment (on the build server).
+// Without either, a release build is made unsigned.
+val signing = Properties().apply {
+    val propFile = rootProject.file("keystore.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+fun signingValue(name: String, env: String): String? =
+    signing.getProperty(name) ?: System.getenv(env)?.takeIf { it.isNotEmpty() }
+val signingStore = signingValue("storeFile", "TOPDRAWER_KEYSTORE")
+
 android {
     compileSdk = 37
     namespace = "uk.co.tinpot.topdrawer"
@@ -24,6 +38,16 @@ android {
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+    }
+    signingConfigs {
+        if (signingStore != null) {
+            create("release") {
+                storeFile = file(signingStore)
+                storePassword = signingValue("storePassword", "TOPDRAWER_KEYSTORE_PASSWORD")
+                keyAlias = signingValue("keyAlias", "TOPDRAWER_KEY_ALIAS")
+                keyPassword = signingValue("keyPassword", "TOPDRAWER_KEY_PASSWORD")
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -39,6 +63,9 @@ android {
             }
         }
         getByName("release") {
+            if (signingStore != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             optimization {
                enable = true
             }

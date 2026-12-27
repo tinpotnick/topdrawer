@@ -210,6 +210,58 @@ permission.
 Not yet done there: signing for any platform, release builds for Android,
 and iOS. The Mac and Windows builds have never been run on a real machine.
 
+## Releasing the Android app
+
+The app's identifier is `uk.co.tinpot.topdrawer`. Google Play takes a
+signed release bundle (`.aab`), and wants a higher version each time.
+
+**The upload key.** Made once, on your own computer, and kept somewhere
+safe outside the repository. Google holds the key that users' phones
+check (Play App Signing); this one only proves an upload is yours, and
+Google can replace it if it is lost.
+
+    keytool -genkeypair -v -keystore ~/topdrawer-upload.jks \
+      -alias upload -keyalg RSA -keysize 4096 -validity 10000
+
+**Building a release here.** Put the key's details in
+`app/src-tauri/gen/android/keystore.properties`, which git ignores:
+
+    storeFile=/home/you/topdrawer-upload.jks
+    storePassword=...
+    keyAlias=upload
+    keyPassword=...
+
+    cd app && npm run tauri android build -- --aab --apk --target aarch64 --target armv7
+
+The bundle is in
+`app/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/`.
+Without the properties file the build is made unsigned.
+
+**The first upload is by hand**, in the Play Console: Google's upload
+service refuses an app it has never seen. Every one after it can go from
+the build server.
+
+**From the build server** (`.github/workflows/release-android.yml`). Set
+the version in `app/src-tauri/tauri.conf.json`, `app/package.json` and
+`app/src-tauri/Cargo.toml`, commit, then push a tag of the same number:
+
+    git tag v0.1.1 && git push origin v0.1.1
+
+It runs the tests, builds, checks that the app has no internet
+permission, is signed and is laid out for 16 KB pages, and sends the
+bundle to the internal testing track as a draft. Running it by hand from
+the Actions page lets the track and status be chosen. It needs these
+repository secrets:
+
+- `ANDROID_KEYSTORE`: the key file as base64 (`base64 -w0 ~/topdrawer-upload.jks`)
+- `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`
+- `PLAY_SERVICE_ACCOUNT_JSON`: the key of a Google Cloud service account
+  that has been invited in the Play Console (Users and permissions) with
+  permission to release to testing tracks.
+
+Android's version code comes from the version: 0.1.1 is 1001, 1.2.3 is
+1002003.
+
 ## Shortcuts
 
 With [just](https://just.systems) installed:
