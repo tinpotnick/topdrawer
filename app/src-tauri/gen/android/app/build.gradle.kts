@@ -21,7 +21,9 @@ val tauriProperties = Properties().apply {
 val signing = Properties().apply {
     val propFile = rootProject.file("keystore.properties")
     if (propFile.exists()) {
-        propFile.inputStream().use { load(it) }
+        // Read as UTF-8: the default reading garbles a password with a
+        // character such as £ in it.
+        propFile.reader(Charsets.UTF_8).use { load(it) }
     }
 }
 fun signingValue(name: String, env: String): String? =
