@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# The app's own plugins are found by name from the Rust side, and their
+# commands by annotation, so a release build must not rename or drop them.
+-keep class uk.co.tinpot.topdrawer.** { *; }
