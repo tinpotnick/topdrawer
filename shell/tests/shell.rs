@@ -1281,3 +1281,23 @@ fn pinned_items_come_first_for_everyone() {
     assert_eq!(list["old"][0]["pinned"], false);
     assert!(titles(&mut bob).iter().all(|(_, pinned)| !pinned));
 }
+
+/// Exports made before the app's identifier was settled carry the old name
+/// for our own tag. They still come back as the same types.
+#[test]
+fn an_export_made_under_the_old_identifier_still_comes_back() {
+    let (a, b) = (Dir::new("cxf-old-a"), Dir::new("cxf-old-b"));
+    let (mut bob, mut other) = (a.shell(), b.shell());
+    let space = setup(&mut bob);
+    add(&mut bob, &space, "policy", &[("title", "text", "Car insurance"), ("provider", "text", "Numbat Direct")]);
+    let out = bob.call("export", &json!({ "format": "cxf" }), NOW).unwrap();
+    let bytes = topdrawer_core::crypto::b64_decode(out["data"].as_str().unwrap()).unwrap();
+    let now_named = String::from_utf8(bytes).unwrap();
+    assert!(now_named.contains("uk.co.tinpot.topdrawer.item"));
+    let as_before = now_named.replace("uk.co.tinpot.topdrawer.item", "dev.topdrawer.item");
+    let there = setup(&mut other);
+    other.call("import", &json!({ "space": there, "data": b64(as_before.as_bytes()) }), NOW).unwrap();
+    let (_, car) = find(&mut other, &there, "Car insurance");
+    assert_eq!(car["type"], "policy");
+    assert_eq!(field(&car, "provider")["value"], "Numbat Direct");
+}

@@ -1,4 +1,4 @@
-package dev.topdrawer.app
+package uk.co.tinpot.topdrawer
 
 import android.app.Activity
 import android.content.ClipData

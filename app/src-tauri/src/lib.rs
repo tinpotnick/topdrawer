@@ -544,7 +544,7 @@ pub fn run() {
                 .setup(|_app, _api| {
                     #[cfg(target_os = "android")]
                     {
-                        let handle = _api.register_android_plugin("dev.topdrawer.app", "KeystorePlugin")?;
+                        let handle = _api.register_android_plugin("uk.co.tinpot.topdrawer", "KeystorePlugin")?;
                         _app.manage(device::Keystore(handle));
                     }
                     Ok(())
@@ -556,7 +556,7 @@ pub fn run() {
                 .setup(|_app, _api| {
                     #[cfg(target_os = "android")]
                     {
-                        let handle = _api.register_android_plugin("dev.topdrawer.app", "FilesPlugin")?;
+                        let handle = _api.register_android_plugin("uk.co.tinpot.topdrawer", "FilesPlugin")?;
                         _app.manage(device::Files(handle));
                     }
                     Ok(())
@@ -568,7 +568,7 @@ pub fn run() {
                 .setup(|_app, _api| {
                     #[cfg(target_os = "android")]
                     {
-                        let handle = _api.register_android_plugin("dev.topdrawer.app", "RemindersPlugin")?;
+                        let handle = _api.register_android_plugin("uk.co.tinpot.topdrawer", "RemindersPlugin")?;
                         _app.manage(device::Reminders(handle));
                     }
                     Ok(())
@@ -580,7 +580,7 @@ pub fn run() {
                 .setup(|_app, _api| {
                     #[cfg(target_os = "android")]
                     {
-                        let handle = _api.register_android_plugin("dev.topdrawer.app", "LookPlugin")?;
+                        let handle = _api.register_android_plugin("uk.co.tinpot.topdrawer", "LookPlugin")?;
                         _app.manage(device::Look(handle));
                     }
                     Ok(())

@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.40 (2026-12-27). Everything here is open to change.
+Status: draft 0.41 (2026-12-27). Everything here is open to change.
 
 ## 1. The idea
 
@@ -875,6 +875,15 @@ notifications, secure key storage, camera for QR.
   webview. The web UI sees decrypted item content only, through Tauri commands.
 - The web layer is UI only.
 
+**Decided 2026-12-27: the app's identifier is `uk.co.tinpot.topdrawer`**,
+on every platform. It was `dev.topdrawer.app`, which implied a domain the
+project does not own. It is fixed before the first store upload because a
+store never lets it change. To Android a different identifier is a
+different app, so installs made under the old one are not updated: the
+new app is set up beside it and filled from a backup file or by being let
+back into the space. On a computer it names the data folder
+(`~/.local/share/uk.co.tinpot.topdrawer` on Linux).
+
 Risk: Tauri's mobile side is younger than its desktop side, and registering a
 custom file type for *Open with* on Android and iOS may need hand-written
 Kotlin/Swift plugin code. The transport spike (§10 step 2) is done in Tauri to
@@ -1658,8 +1667,9 @@ standard form, and nothing is dropped without being named.
   `address`, `person-name` and `custom-fields` become a note with named
   details, concealed ones kept as secrets. `passkey`, `ssh-key` and `file`
   are listed as not taken. A file zipped by its writer is opened.
-- **Out as CXF**, each item carries an extension `dev.topdrawer.item` with
-  its type, and details with no place in the standard go as
+- **Out as CXF**, each item carries an extension
+  `uk.co.tinpot.topdrawer.item` (read as `dev.topdrawer.item` too, the
+  name before the identifier was settled) with its type, and details with no place in the standard go as
   `custom-fields` whose `id` is our own name for the detail. Another app
   sees ordinary logins, notes and documents; Top Drawer reading its own
   file gets back the same items of the same types. `exporterRpId` is
