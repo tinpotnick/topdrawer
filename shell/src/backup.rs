@@ -199,7 +199,7 @@ fn names(sealed: Option<&[u8]>, first: &[u8], words: &str) -> Res<BTreeMap<Strin
     match sealed {
         Some(sealed) => {
             let (plain, _) = vault::open_with_passphrase(sealed, NAMES, words).map_err(wrong)?;
-            let list: Vec<(String, String)> = ciborium::from_reader(plain.as_slice()).map_err(|_| NOT_A_BACKUP)?;
+            let list: Vec<(String, String)> = topdrawer_core::from_cbor(&plain).ok_or(NOT_A_BACKUP)?;
             Ok(list.into_iter().collect())
         }
         None => {

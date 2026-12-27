@@ -1301,3 +1301,34 @@ fn an_export_made_under_the_old_identifier_still_comes_back() {
     assert_eq!(car["type"], "policy");
     assert_eq!(field(&car, "provider")["value"], "Numbat Direct");
 }
+
+/// Found in use: a key file kept as several thousand characters of text in
+/// a secret detail. The store has to open again after it.
+#[test]
+fn a_very_long_detail_is_kept_and_the_store_opens_again() {
+    let dir = Dir::new("long");
+    let mut shell = dir.shell();
+    let space = setup(&mut shell);
+    let long: String = (0..6000).map(|i| char::from(b'A' + (i % 26) as u8)).collect();
+    let id = add(&mut shell, &space, "note", &[("title", "text", "Upload key"), ("Key file", "secret", &long), ("Password", "secret", "made-up-word")]);
+    shell.call("lock", &json!({}), NOW).unwrap();
+    let mut again = dir.shell();
+    assert_eq!(again.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap()["state"], "open");
+    assert_eq!(again.call("reveal", &json!({ "space": space, "item": id, "field": "Key file" }), NOW).unwrap(), long);
+
+    // It crosses to another device in a file, and that device opens again too.
+    let other_dir = Dir::new("long-other");
+    let mut other = other_dir.shell();
+    setup_as(&mut other, "Alice", "Phone");
+    pair(&mut again, &space, &mut other, None);
+    let find_it = |shell: &mut Shell<OsEntropy>| find(shell, &space, "Upload key").0;
+    let there = find_it(&mut other);
+    assert_eq!(other.call("reveal", &json!({ "space": space, "item": there, "field": "Key file" }), NOW).unwrap(), long);
+    let longer = format!("{long}{long}");
+    again.call("save_item", &json!({ "space": space, "item": id, "set": [{ "name": "Key file", "kind": "secret", "value": longer }] }), NOW).unwrap();
+    carry(&mut again, &mut other, &space);
+    assert_eq!(other.call("reveal", &json!({ "space": space, "item": there, "field": "Key file" }), NOW).unwrap(), longer);
+    other.call("lock", &json!({}), NOW).unwrap();
+    let mut other_again = other_dir.shell();
+    assert_eq!(other_again.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap()["state"], "open");
+}

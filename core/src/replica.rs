@@ -20,8 +20,13 @@ pub(crate) fn to_cbor<T: Serialize>(value: &T) -> Vec<u8> {
     out
 }
 
-pub(crate) fn from_cbor<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
-    ciborium::de::from_reader(bytes).ok()
+pub fn from_cbor<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
+    // The decoder reads each string of bytes through a working buffer,
+    // 4096 bytes unless told otherwise, and refuses a longer one. Nothing
+    // read here can be longer than the whole input, so the buffer is given
+    // that size: what was written can always be read back.
+    let mut working = vec![0u8; bytes.len().max(4096)];
+    ciborium::de::from_reader_with_buffer(bytes, &mut working).ok()
 }
 
 fn space_id(sign_key: &PublicKey, nonce: &[u8; 16]) -> SpaceId {
