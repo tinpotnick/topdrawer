@@ -280,7 +280,10 @@ nothing sent back, a strip says **Send a file back**. You can also do it
 straight away from the panel that appears when a file is opened.
 
 On a phone there is a shorter way: tap the file in the message, choose
-**Open with**, then **Top Drawer**.
+**Open with**, then **Top Drawer**. If Top Drawer asks you to
+unlock first, the file is taken in as soon as you have. If you were part
+way through filling something in, the file waits until you have saved or
+left it.
 
 **On a computer, sending.** After you press **Send**, press **Copy the
 file**, go to the message you are writing (WhatsApp, Slack, an email) and

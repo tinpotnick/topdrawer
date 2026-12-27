@@ -1,6 +1,6 @@
 // Passing files between two devices, on a computer (SPEC.md §9.1). The
 // desktop app's own layer is faked; the shell behind it is real.
-import { test, expect, signIn, pair, fakeDesktop, strips, WIDE } from './helpers.js';
+import { test, expect, signIn, pair, fakeDesktop, strips, WIDE, PASSPHRASE } from './helpers.js';
 
 test.use({ viewport: WIDE });
 
@@ -70,4 +70,57 @@ test('a device that only receives is asked to send a file back', async ({ page, 
   await page.keyboard.press('Escape');
   await page.click('.list-top .icon-btn');
   await expect(page.locator('#layer .sheet .row:has-text("Send a file") .sub')).toContainText('Nothing new');
+});
+
+// Found in use: a file opened from a chat while Top Drawer had been in the
+// background brought the app forward and asked to unlock, and then nothing
+// was taken in. The file had been used up while the lock was falling.
+const openWith = (page, data, awayFor) => page.evaluate(async ({ data, awayFor }) => {
+  let hidden = true;
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  document.dispatchEvent(new Event('visibilitychange'));
+  await new Promise((r) => setTimeout(r, awayFor));
+  window.__fake.openedWith = data;
+  hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+}, { data, awayFor });
+
+test('a file opened while the app was away and locked is taken in after unlocking', async ({ page, device }) => {
+  const { laptop, phone, space } = await twoDevices(device);
+  await phone.add(space, 'note', { title: 'From the phone' });
+  const theirs = await phone.send(space);
+  await fakeDesktop(page);
+  await page.clock.install();
+  await signIn(page, laptop);
+
+  const opened = openWith(page, theirs, 3 * 60 * 1000);
+  await page.clock.fastForward('03:01');
+  await opened;
+  await page.fill('.gate form input[type=password]', PASSPHRASE);
+  await page.click('.gate form button[type=submit]');
+  await expect(page.locator('#layer .sheet')).toContainText('changes from Bobbette');
+  await expect(page.locator('#list .row:has-text("From the phone")')).toBeVisible();
+});
+
+test('a file opened part way through a form waits until the form is done', async ({ page, device }) => {
+  const { laptop, phone, space } = await twoDevices(device);
+  await phone.add(space, 'note', { title: 'From the phone' });
+  const theirs = await phone.send(space);
+  await fakeDesktop(page);
+  await page.clock.install();
+  await signIn(page, laptop);
+  await page.click('.list-top .add');
+  await page.click('.sheet .row:has-text("Note")');
+  await page.fill('form.edit [aria-label="Title"]', 'Half written');
+
+  const opened = openWith(page, theirs, 1000);
+  await page.clock.fastForward('00:02');
+  await opened;
+  await expect(page.locator('#toast')).toContainText('when you have finished');
+  await expect(page.locator('form.edit [aria-label="Title"]')).toHaveValue('Half written');
+  await page.click('.dock button');
+  await expect(page.locator('#layer .sheet')).toContainText('changes from Bobbette');
+  await page.click('#layer .sheet button:has-text("Close"), #layer .sheet button:has-text("Done"), #layer .sheet button:has-text("OK")');
+  await expect(page.locator('#list .row:has-text("Half written")')).toBeVisible();
+  await expect(page.locator('#list .row:has-text("From the phone")')).toBeVisible();
 });
