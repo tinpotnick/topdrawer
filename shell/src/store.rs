@@ -125,7 +125,8 @@ fn to_cbor<T: Serialize>(value: &T) -> Vec<u8> {
 }
 
 fn from_cbor<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
-    ciborium::from_reader(bytes).ok()
+    // The core's reader: it has room for a value of any length.
+    topdrawer_core::from_cbor(bytes)
 }
 
 impl Store {

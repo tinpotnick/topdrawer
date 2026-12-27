@@ -20,6 +20,7 @@ pub use crypto::Entropy;
 pub use ids::{Blob, ItemId, ParseIdError, PersonId, PublicKey, ReplicaId, Signature, SpaceId};
 pub use level::LevelVector;
 pub use op::{Op, OpBody, SignedOp, Stamp, Value};
+pub use replica::from_cbor;
 pub use backup::{BackupInfo, KeptBackup};
 pub use replica::{
     BackupRecord, Bundle, Card, Invite, Joining, Known, Mark, PeerStatus, ReceiveError, Receipt, Replica, Snapshot,
