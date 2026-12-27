@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.41 (2026-12-27). Everything here is open to change.
+Status: draft 0.42 (2026-12-27). Everything here is open to change.
 
 ## 1. The idea
 
@@ -270,6 +270,19 @@ The cost, stated: while covered, what was typed (which may include a new
 password) and whatever else that screen showed stays in the window's
 memory. Before, a lock emptied the window. It is still gone when the app
 is closed. Nothing is written to disk.
+
+**What is written must read back** (found in use 2026-12-27). A detail of
+more than about 4,000 characters, such as a key file kept as text, was
+saved without complaint, and the store then refused to open: "A space on
+this device is damaged or from another version." Nothing was lost; the
+file held everything. The CBOR reader takes each byte string through a
+working buffer of 4,096 bytes unless given a larger one, and a signed op
+is a byte string, so one large op could be written and not read. The
+same reader is used for files from other devices and for backups, so
+such an op could not be received or restored either. The reader is now
+given a buffer as large as its input, in the one function every part
+uses. There is no limit on the length of a detail other than the 64 MiB
+limit on a file's contents (§6).
 
 Two kinds of data with opposite needs:
 
