@@ -726,6 +726,7 @@ function unlockOver() {
     for (const part of under) part.inert = false;
     unlocking = null;
     touched();
+    checkInbox();
   })();
   return unlocking;
 }
@@ -741,11 +742,13 @@ let hiddenAt = 0;
 tauri?.event?.listen('inbox', () => { inboxDue = true; checkInbox(); });
 
 let idleTimer;
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) hiddenAt = Date.now();
-  else if (hiddenAt && Date.now() - hiddenAt > LOCK_AFTER_HIDDEN_MS) lock();
-  // Coming back may be because a file was opened with the app.
-  if (!document.hidden) { inboxDue = true; checkInbox(); }
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  // Coming back may be because a file was opened with the app. If it is
+  // time to lock, that is done first: the file waits for the unlock.
+  inboxDue = true;
+  if (hiddenAt && Date.now() - hiddenAt > LOCK_AFTER_HIDDEN_MS) await lock();
+  checkInbox();
 });
 let toldHere = 0;
 function touched() {
@@ -1260,13 +1263,29 @@ async function openFile() {
 /// A file the app was opened with, from a message or a file manager. It
 /// waits until the store is unlocked.
 let inboxDue = true;
+// The platform hands a file over once. It is held here until it has been
+// taken in or refused, so that a lock falling in between cannot lose it.
+let heldFile = null;
 async function checkInbox() {
-  if (!tauri || !overview || !inboxDue) return;
+  if (!tauri || !overview || unlocking || !inboxDue) return;
   inboxDue = false;
   try {
-    const got = await platform('take_file');
-    if (got.data) await takeIn(got.data);
+    if (!heldFile) heldFile = (await platform('take_file')).data || null;
+    if (!heldFile) return;
+    // Locked meanwhile: it waits for the unlock, which draws the screen
+    // again and comes back here.
+    if (!overview || unlocking) { inboxDue = true; return; }
+    // Taking a file in redraws the screen. Something half typed comes first.
+    if (unsaved()) {
+      inboxDue = true;
+      toast('The file will be opened when you have finished here.');
+      return;
+    }
+    await takeIn(heldFile);
+    heldFile = null;
   } catch (err) {
+    if (String(err).includes('Top Drawer is locked')) { inboxDue = true; return; }
+    heldFile = null;
     sheet('That file could not be opened', h('p', null, String(err)), h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
   }
 }

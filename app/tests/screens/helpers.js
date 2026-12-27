@@ -114,6 +114,8 @@ export async function fakeDesktop(page, files = []) {
         case 'about': return { version: '9.9.9' };
         case 'open_link': fake.opened = args.which; return {};
         case 'open_site': fake.site = args; return {};
+        // A file the app was opened with: handed over once, as the real layer does.
+        case 'take_file': { const data = fake.openedWith || null; fake.openedWith = null; return { data }; }
         case 'choose_place': return { chosen: true };
         case 'save_file': fake.saved.push(args.name); return { name: args.name, place: 'your Downloads folder' };
         case 'arrived': return { files: fake.files.map(({ name, at }) => ({ name, at })) };

@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.39 (2026-12-21). Everything here is open to change.
+Status: draft 0.40 (2026-12-27). Everything here is open to change.
 
 ## 1. The idea
 
@@ -937,6 +937,17 @@ Test results so far:
   The inline Kotlin plugin approach works. Not yet noted: the file types each
   transport reported, cold start versus already running, sharing out to
   WhatsApp, email.
+- 2026-12-27, found in use: a file opened from WhatsApp while the app had
+  been in the background for more than two minutes brought the app
+  forward, asked to unlock, and then took nothing in; opening it again
+  worked. Coming to the front both started the lock and fetched the
+  waiting file, and the platform hands a file over only once, so it was
+  spent on a store that had just locked. Rules since: when it is time to
+  lock, the lock is finished before the file is looked for; a file that
+  has been handed over is held by the interface (in memory, still
+  encrypted) until it has been taken in or refused, whatever locks in
+  between; and a file never interrupts a form with something typed in
+  it: it is taken in when the form is saved or left.
 
 Still to verify on real devices:
 
