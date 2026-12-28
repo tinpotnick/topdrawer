@@ -111,3 +111,6 @@ dependencies {
 }
 
 apply(from = file("tauri.build.gradle.kts"))
+
+// Gives the debug build its own identifier.
+apply(from = "debug-id.gradle")

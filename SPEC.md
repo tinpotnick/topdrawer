@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.45 (2026-12-28). Everything here is open to change.
+Status: draft 0.49 (2026-12-28). Everything here is open to change.
 
 ## 1. The idea
 
@@ -2002,3 +2002,107 @@ level 2.
 - Found while building this: the Android file provider was told only of
   the folder for sealed files, so sharing an unsealed export (§16) from a
   phone would have failed. The folder for unsealed copies is now listed.
+
+### 19.1 Scanning a document (agreed and built 2026-12-28)
+
+**Why.** The files people most want here are pages: a passport, a policy,
+a letter. A plain photo of a page includes the table, is seen at an angle
+and is grey where it should be white. The user asked for scanning as part
+of attaching, and called it important.
+
+**What it does.** "Use the camera", beside "Attach a file", wherever files
+are added.
+
+1. **A picture**, from the camera inside the app (never the device's
+   gallery), or one already on the device where there is no camera.
+   While the camera is open the page is looked for five times a second
+   in what it sees, and outlined, so the person can see it has been found
+   before taking the picture (asked for by the user after the first try
+   on a phone). All of what the camera sees is shown, not a cropped
+   middle, so the line is where the page is. The line is dropped only
+   after several misses in a row, so it does not flicker.
+2. **The page is found**: the picture is made small and grey, split into
+   light and dark at the level that separates them best, and the largest
+   light patch is taken for the page; its four corners are the points of
+   it furthest towards each corner of the picture. This finds a light
+   page on a darker surface. When no patch stands out (a white page on a
+   white table) the corners start at the picture's own, and the person is
+   told the page could not be found.
+3. **The person checks the corners** and drags any that are wrong; they
+   also move with the arrow keys. "Turn it round" turns the picture a
+   quarter turn. "Use the whole picture" puts the corners at its edges.
+4. **It is pulled square**: the four-cornered shape is mapped onto a
+   rectangle, as if photographed from straight above, 2,400 pixels on its
+   longer side at most.
+5. **It is cleaned**, one of three ways: white paper and dark ink, keeping
+   colour (the default); black and white; or as it was taken. What it will
+   look like is shown before anything is attached.
+6. **Several pages** are taken one after another. Each page is attached as
+   a picture of its own.
+
+**Decisions.**
+
+- **Pages are separate pictures, not one PDF.** A picture is shown inside
+  the app; a PDF has to be handed to another app as an unlocked copy
+  (§19). A passport scan should not have to leave the store to be looked
+  at. The cost: a ten-page document is ten files, against a limit of
+  twenty on an item, and is sent on as ten files.
+- **Written here, in plain arithmetic on pixels** (`app/ui/scan.js`), with
+  no library: the app cannot fetch one, and a general vision library is
+  many megabytes for four steps. The price is that finding the page is
+  simple and will miss in poor conditions. That is why the corners are
+  always shown to be checked and are never taken on trust.
+- **Nothing new is kept or sent.** A scan is an attached picture like any
+  other. The picture it was made from is held in memory until the scan is
+  attached or abandoned, and nowhere else.
+
+- **One way in for the camera** (decided with the user after trying it):
+  "Use the camera", beside "Attach a file". There was a separate "Take a
+  photo", which opened the same camera; the user could see no reason for
+  it. The reason was things that are not pages (a boiler's label, a
+  ring), which the scanner would spoil by whitening. So the button went
+  and the ability stayed: where no page is found the picture starts as a
+  plain photo, all of it and as it was taken, attached in one press; and
+  "Use the whole picture" also sets it to as-taken unless the person has
+  already chosen a look. A picture left that way is named `photo-<time>`,
+  any other `scan-<time>`; several in one go end `-1`, `-2`.
+- **It says it is working** before a page is made, and the buttons are
+  put out of use, because that step can take a second or two on a slow
+  phone (asked for by the user: safer even if it only flickers).
+- **Slow phones.** The live look paces itself to about a fifth of the
+  device's time, and the preview is made from a small copy. Tried on a
+  Samsung S23 Ultra only.
+
+- **Which camera.** A phone with several back cameras, asked for "the
+  back camera", may hand over a wide or zoom lens. On the user's Samsung
+  S23 Ultra it did, and that lens offered no light. So the first time,
+  if the camera given has no light, the other back cameras are tried in
+  turn and the first with a light is used and remembered until the app
+  is closed. That is the main camera, and the better lens for a page.
+  One camera is open at a time: the first is closed before another is
+  tried.
+- **The light** (asked for by the user: other scanners need one
+  sometimes). Steady, not a flash, so glare on a shiny page is seen
+  before the picture is taken. Off each time the camera opens. Offered
+  only where the camera says the app may switch it; elsewhere it is not
+  shown. Not worked around on the Android side.
+- **Laid out as a camera** (asked for by the user: the screen had grown
+  until the button to take the picture had to be scrolled to). What the
+  camera sees fills a black screen; one round button below it takes the
+  picture, with the light on one side and the device's own pictures on
+  the other, a cross to close, and one short line of words. Nothing
+  scrolls. Where there is no camera the same screen offers a picture
+  from the device.
+
+**Not built.** Reading the words in a scan. Taking the picture by itself
+when the page is steady. Several pages in one file.
+
+### 19.2 Files while an item is being written (built 2026-12-28)
+
+The form for a new item, and for editing one, has the same Files section
+with the same ways in. The user found a new item with nowhere to add
+a file, and took it that files could not be added at all. A file chosen
+there waits in memory, shown as "Attached when you save", and is attached
+after the item is saved. If one will not attach, the item is still saved
+and the person is told which did not go on.
+

@@ -1,6 +1,8 @@
 // Top Drawer interface. Drawing only: every change and every read goes
 // through `call`, which reaches the Rust shell. No keys are handled here.
 
+import { findPage, straighten, clean, turn } from './scan.js';
+
 const tauri = window.__TAURI__;
 
 async function ask(command, args = {}) {
@@ -125,6 +127,8 @@ const ICONS = {
   edit: '<path d="M4 20l1-4.500L15.500 5a2.100 2.100 0 013 0l.500.500a2.100 2.100 0 010 3L8.500 19z"/><path d="M13.500 7l3.500 3.500"/>',
   search: '<circle cx="11" cy="11" r="6.500"/><path d="M20 20l-4.200-4.200"/>',
   move: '<path d="M4 12h15M13 6l6 6-6 6"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  light: '<path d="M13 3L5 13.500h6L10 21l8-10.500h-6z"/>',
   bin: '<path d="M5 7h14M10 7V4.500h4V7M7 7l.800 12.500h8.400L17 7M10 11v5M14 11v5"/>',
 };
 
@@ -409,6 +413,12 @@ function sheet(title, ...content) {
   const box = h('div.sheet', { role: wide ? 'region' : 'dialog', 'aria-modal': wide ? null : 'true', 'aria-label': title, tabIndex: -1 },
     wide ? h('header.bar', null, h('button.icon-btn', { 'aria-label': 'Back', onclick: closeSheet }, icon('back'))) : h('div.grab'),
     h('h2', null, title), ...content);
+  return over(box);
+}
+
+/// Put a panel in the layer over what is on screen.
+function over(box) {
+  const wide = isWide();
   // A panel opened from "This device" still belongs to it; any other does not.
   const fromMenu = layer.dataset.menu && layer.contains(document.activeElement);
   if (layer.dataset.menu && !fromMenu) {
@@ -2393,63 +2403,384 @@ async function attachFile(space, item, file) {
   render();
 }
 
-/// Take a photo with the camera, without it going to the phone's gallery.
-/// Gives a JPEG file, or null if the person gave up.
-function takePhoto() {
-  return new Promise((resolve) => {
-    let stream = null;
-    let done = false;
-    const video = h('video.scan', { autoplay: true, muted: true, playsInline: true });
-    const status = h('p.soft.small', null, 'Starting the camera.');
-    const finish = (file) => {
-      if (done) return;
-      done = true;
-      clearInterval(watch);
-      if (stream) stream.getTracks().forEach((t) => t.stop());
-      if (box.isConnected) closeSheet();
-      resolve(file);
-    };
-    const snap = h('button.btn.primary.wide', { disabled: true, onclick: async () => {
-      if (!video.videoWidth) return;
-      const blob = await drawSmaller(video, video.videoWidth, video.videoHeight);
-      if (!blob) { status.textContent = 'The photo could not be taken.'; return; }
-      finish(new File([blob], `photo-${stamp()}.jpg`, { type: 'image/jpeg' }));
-    } }, 'Take the photo');
-    const box = sheet('Take a photo', video, status, snap,
-      h('button.btn.wide.quiet', { onclick: () => finish(null) }, 'Cancel'));
-    // Also stops the camera if the sheet is closed some other way.
-    const watch = setInterval(() => { if (!box.isConnected) finish(null); }, 300);
-    const noCamera = () => {
-      video.remove();
-      status.textContent = 'The camera cannot be used here. Take the photo another way and attach it as a file.';
-    };
-    if (!navigator.mediaDevices?.getUserMedia) return noCamera();
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false }).then((s) => {
-      if (done) return s.getTracks().forEach((t) => t.stop());
-      stream = s;
-      video.srcObject = s;
-      status.textContent = 'Fill the picture with the page, in good light. It is kept only in Top Drawer.';
-      snap.disabled = false;
-    }, noCamera);
-  });
+/// A picture as a canvas of its own size.
+function asCanvas(source, width, height) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(source, 0, 0, width, height);
+  return canvas;
 }
 
-function filesSection(space, id, item) {
-  const at = { space, item: id };
-  const attachWith = (get) => async () => {
-    try {
-      const file = await get();
-      if (file) await attachFile(space, id, file);
-    } catch (err) {
-      sheet('That could not be attached', h('p', null, String(err)), h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
-    }
-  };
-  const choose = () => new Promise((resolve) => {
-    const picker = h('input', { type: 'file' });
+function chooseFile(accept) {
+  return new Promise((resolve) => {
+    const picker = h('input', { type: 'file', accept });
     picker.addEventListener('change', () => resolve(picker.files[0] || null));
     picker.addEventListener('cancel', () => resolve(null));
     picker.click();
   });
+}
+
+/// The camera to take pictures with, once it has been worked out.
+let bestCamera = null;
+
+/// Open the back camera. A phone with several may hand over a wide or a
+/// zoom lens that has no light; the main one has, and is the better lens
+/// for a page, so the one with a light is looked for and remembered.
+async function openCamera() {
+  const open = (which) => navigator.mediaDevices.getUserMedia({ video: { ...which, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false });
+  const close = (s) => s.getTracks().forEach((t) => t.stop());
+  const idOf = (s) => s.getVideoTracks()[0]?.getSettings?.().deviceId;
+  const hasLight = async (s) => {
+    // Some phones only say so a moment after the camera starts.
+    for (let tries = 0; tries < 4; tries++) {
+      if (s.getVideoTracks()[0]?.getCapabilities?.().torch) return true;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    return false;
+  };
+  if (bestCamera) {
+    try { return await open({ deviceId: { exact: bestCamera } }); } catch { bestCamera = null; }
+  }
+  let stream = await open({ facingMode: 'environment' });
+  const first = idOf(stream);
+  if (!(await hasLight(stream))) {
+    let others = [];
+    try {
+      others = (await navigator.mediaDevices.enumerateDevices())
+        .filter((d) => d.kind === 'videoinput' && /back|rear|environment/i.test(d.label) && d.deviceId !== first)
+        .sort((a, b) => a.label.localeCompare(b.label));
+    } catch { /* then the first one will do */ }
+    if (others.length) {
+      // Only one camera can be open at a time.
+      close(stream);
+      stream = null;
+      for (const d of others) {
+        try {
+          const tried = await open({ deviceId: { exact: d.deviceId } });
+          if (await hasLight(tried)) { stream = tried; break; }
+          close(tried);
+        } catch { /* try the next */ }
+      }
+      if (!stream) stream = first ? await open({ deviceId: { exact: first } }) : await open({ facingMode: 'environment' });
+    }
+  }
+  bestCamera = idOf(stream) || null;
+  return stream;
+}
+
+/// Take a picture with the camera, without it going to the phone's
+/// gallery. Laid out as a camera is: what it sees fills the screen, with
+/// one round button to take the picture, the light on one side and the
+/// device's own pictures on the other. The page is looked for in what the
+/// camera sees and outlined as it moves (SPEC.md §19.1). Gives the
+/// picture as a canvas, as large as the camera made it, or null if the
+/// person gave up.
+function camera(title, hint) {
+  return new Promise((resolve) => {
+    let stream = null;
+    let done = false;
+    const video = h('video.live', { autoplay: true, muted: true, playsInline: true });
+    const status = h('p.camera-status', { role: 'status' }, 'Starting the camera.');
+    const outline = document.createElementNS(SVG, 'svg');
+    outline.setAttribute('class', 'crop-outline');
+    outline.setAttribute('viewBox', '0 0 100 100');
+    outline.setAttribute('preserveAspectRatio', 'none');
+    const shape = document.createElementNS(SVG, 'polygon');
+    outline.append(shape);
+    const view = h('div.camera-view', null, h('div.live-frame', null, video, outline));
+
+    // Several times a second: where is the page now? It paces itself: a
+    // slow device looks less often, so that looking never takes more than
+    // about a fifth of its time.
+    let missed = 0;
+    let looking = null;
+    const look = () => {
+      if (done) return;
+      const began = performance.now();
+      lookOnce();
+      looking = setTimeout(look, Math.max(200, (performance.now() - began) * 4));
+    };
+    const lookOnce = () => {
+      if (!video.videoWidth) return;
+      const page = findPage(video, video.videoWidth, video.videoHeight);
+      if (page) {
+        missed = 0;
+        shape.setAttribute('points', page.map((c) => `${(c.x / video.videoWidth) * 100},${(c.y / video.videoHeight) * 100}`).join(' '));
+        status.textContent = 'Page found';
+      } else if (++missed > 3) {
+        // A few misses in a row, so the line does not flicker.
+        shape.removeAttribute('points');
+        status.textContent = hint;
+      }
+    };
+    looking = setTimeout(look, 200);
+    const finish = (picture) => {
+      if (done) return;
+      done = true;
+      clearInterval(watch);
+      clearTimeout(looking);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      if (box.isConnected) closeSheet();
+      resolve(picture);
+    };
+    const snap = h('button.shutter', { type: 'button', disabled: true, 'aria-label': 'Take the picture', onclick: () => {
+      if (!video.videoWidth) return;
+      finish(asCanvas(video, video.videoWidth, video.videoHeight));
+    } });
+    const pick = async () => {
+      const file = await chooseFile('image/*');
+      if (!file) return;
+      try {
+        const picture = await createImageBitmap(file);
+        finish(asCanvas(picture, picture.width, picture.height));
+      } catch {
+        status.textContent = 'That is not a picture this device can read.';
+      }
+    };
+    const choose = h('button.camera-side', { type: 'button', 'aria-label': 'Use a picture from this device', onclick: pick }, icon('picture', 26), h('span', null, 'Pictures'));
+    // The device's own light, where it lets the app switch it: steady, so
+    // that glare on a shiny page is seen before the picture is taken.
+    let lit = false;
+    const light = h('button.camera-side', { type: 'button', 'aria-label': 'Turn the light on', onclick: async () => {
+      const track = stream?.getVideoTracks()[0];
+      if (!track) return;
+      try {
+        await track.applyConstraints({ advanced: [{ torch: !lit }] });
+        lit = !lit;
+        light.classList.toggle('on', lit);
+        light.setAttribute('aria-label', lit ? 'Turn the light off' : 'Turn the light on');
+      } catch {
+        light.classList.add('none');
+      }
+    } }, icon('light', 26), h('span', null, 'Light'));
+    // Kept in its place when there is no light, so the round button stays
+    // in the middle.
+    light.classList.add('none');
+    const offerLight = () => {
+      if (done || !stream) return;
+      if (stream.getVideoTracks()[0]?.getCapabilities?.().torch) light.classList.remove('none');
+    };
+    const bar = h('div.camera-bar', null, light, snap, choose);
+    const box = over(h('div.camera', { role: 'dialog', 'aria-modal': isWide() ? null : 'true', 'aria-label': title, tabIndex: -1 },
+      h('div.camera-top', null,
+        h('button.icon-btn', { type: 'button', 'aria-label': 'Close the camera', onclick: () => finish(null) }, icon('close')),
+        h('h2', null, title)),
+      view, status, bar));
+    // Also stops the camera if this is closed some other way.
+    const watch = setInterval(() => { if (!box.isConnected) finish(null); }, 300);
+    const noCamera = () => {
+      clearTimeout(looking);
+      view.replaceChildren(h('p', null, 'The camera cannot be used here. A picture already on this device can be used instead.'));
+      status.textContent = '';
+      bar.replaceChildren(h('button.btn.primary.wide', { type: 'button', onclick: pick }, 'Use a picture from this device'));
+    };
+    if (!navigator.mediaDevices?.getUserMedia) return noCamera();
+    openCamera().then((s) => {
+      if (done) return s.getTracks().forEach((t) => t.stop());
+      stream = s;
+      video.srcObject = s;
+      status.textContent = hint;
+      snap.disabled = false;
+      // Some phones only say they have a light once the camera is running.
+      offerLight();
+      setTimeout(offerLight, 800);
+    }, noCamera);
+  });
+}
+
+const LOOKS = [['clear', 'White paper, dark ink'], ['grey', 'Black and white'], ['colour', 'As it was taken']];
+const CORNER_NAMES = ['Top left', 'Top right', 'Bottom right', 'Bottom left'];
+const SVG = 'http://www.w3.org/2000/svg';
+
+/// One picture, checked before it is attached. Where a page was found in
+/// it, the person checks the corners and how it should look; where none
+/// was, it starts as a plain photo: all of it, as it was taken. Gives
+/// { page: canvas, plain, more } where `plain` says it was left a photo and
+/// `more` that another follows; 'again' to take it again; or null.
+function adjustPage(picture, number) {
+  return new Promise((resolve) => {
+    let done = false;
+    let found = true;
+    let corners = [];
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      clearInterval(watch);
+      if (box.isConnected) closeSheet();
+      resolve(result);
+    };
+
+    const shown = h('canvas.crop-picture');
+    const outline = document.createElementNS(SVG, 'svg');
+    outline.setAttribute('class', 'crop-outline');
+    outline.setAttribute('viewBox', '0 0 100 100');
+    outline.setAttribute('preserveAspectRatio', 'none');
+    const shape = document.createElementNS(SVG, 'polygon');
+    outline.append(shape);
+    const handles = CORNER_NAMES.map((name, i) => {
+      const handle = h('button.corner', { type: 'button', 'aria-label': `${name} corner` });
+      const moveTo = (x, y) => {
+        corners[i] = { x: Math.min(picture.width, Math.max(0, x)), y: Math.min(picture.height, Math.max(0, y)) };
+        place();
+      };
+      handle.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        handle.setPointerCapture(e.pointerId);
+        handle.focus();
+      });
+      handle.addEventListener('pointermove', (e) => {
+        if (!handle.hasPointerCapture(e.pointerId)) return;
+        const frame = shown.getBoundingClientRect();
+        moveTo(((e.clientX - frame.left) / frame.width) * picture.width, ((e.clientY - frame.top) / frame.height) * picture.height);
+      });
+      handle.addEventListener('pointerup', () => preview());
+      handle.addEventListener('keydown', (e) => {
+        const step = Math.max(picture.width, picture.height) / (e.shiftKey ? 20 : 100);
+        const by = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+        if (!by) return;
+        e.preventDefault();
+        moveTo(corners[i].x + by[0], corners[i].y + by[1]);
+        preview();
+      });
+      return handle;
+    });
+    const frame = h('div.crop', null, shown, outline, handles);
+    const note = h('p.soft.small');
+    const result = h('canvas.crop-result', { 'aria-label': 'How the page will look' });
+    let chosen = false;
+    const look = h('select', { 'aria-label': 'How it should look', onchange: () => { chosen = true; preview(); } },
+      LOOKS.map(([value, text]) => h('option', { value }, text)));
+
+    function place() {
+      shape.setAttribute('points', corners.map((c) => `${(c.x / picture.width) * 100},${(c.y / picture.height) * 100}`).join(' '));
+      handles.forEach((handle, i) => {
+        handle.style.left = `${(corners[i].x / picture.width) * 100}%`;
+        handle.style.top = `${(corners[i].y / picture.height) * 100}%`;
+      });
+    }
+    const make = (longest) => clean(straighten(picture, picture.width, picture.height, corners, longest), look.value);
+    // What it will look like is worked out from a small copy, so that
+    // moving a corner is answered at once on a slow device too.
+    let copy = null;
+    let shrunk = 1;
+    function preview() {
+      const small = clean(straighten(copy, copy.width, copy.height, corners.map((c) => ({ x: c.x * shrunk, y: c.y * shrunk })), 640), look.value);
+      result.width = small.width;
+      result.height = small.height;
+      result.getContext('2d').drawImage(small, 0, 0);
+    }
+    const whole = () => [{ x: 0, y: 0 }, { x: picture.width, y: 0 }, { x: picture.width, y: picture.height }, { x: 0, y: picture.height }];
+    function load() {
+      shown.width = picture.width;
+      shown.height = picture.height;
+      shown.getContext('2d').drawImage(picture, 0, 0);
+      shrunk = Math.min(1, 1000 / Math.max(picture.width, picture.height));
+      copy = asCanvas(picture, Math.max(1, Math.round(picture.width * shrunk)), Math.max(1, Math.round(picture.height * shrunk)));
+      const page = findPage(picture, picture.width, picture.height);
+      found = !!page;
+      corners = page || whole();
+      // No page: a photo of something else, most likely, so it is left alone.
+      if (!chosen) look.value = found ? 'clear' : 'colour';
+      note.textContent = found
+        ? 'A page was found. Check the four corners sit on its corners, and drag any that do not.'
+        : 'No page was found, so this is the whole picture as it was taken. If it is a page, drag the four corners onto its corners.';
+      place();
+      preview();
+    }
+
+    // Making the page takes a moment on a slow device: say so first, and
+    // let that be drawn before the work starts.
+    const working = h('p.working', { role: 'status' });
+    const use = async (more) => {
+      if (working.textContent) return;
+      working.textContent = 'Working on the picture.';
+      for (const b of box.querySelectorAll('button, select')) b.disabled = true;
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+      const all = whole();
+      const plain = look.value === 'colour' && corners.every((c, i) => c.x === all[i].x && c.y === all[i].y);
+      if (!done) finish({ page: make(LONGEST_SIDE), plain, more });
+    };
+
+    const box = sheet(number > 1 ? `Picture ${number}` : 'Check the picture',
+      frame, note,
+      h('div.pair', null,
+        h('button.link', { type: 'button', onclick: () => { picture = turn(picture, picture.width, picture.height); load(); } }, 'Turn it round'),
+        // Someone who wants all of it is not scanning a page.
+        h('button.link', { type: 'button', onclick: () => { corners = whole(); if (!chosen) look.value = 'colour'; place(); preview(); } }, 'Use the whole picture')),
+      h('label.field', null, h('span', null, 'How it should look'), look),
+      result,
+      working,
+      h('button.btn.primary.wide', { onclick: () => use(false) }, icon('check', 20), number > 1 ? `Attach ${number} pictures` : 'Attach this picture'),
+      h('button.btn.wide', { onclick: () => use(true) }, 'Add another'),
+      h('button.btn.wide.quiet', { onclick: () => finish('again') }, 'Take it again'),
+      h('button.btn.wide.quiet', { onclick: () => finish(null) }, 'Cancel'));
+    const watch = setInterval(() => { if (!box.isConnected) finish(null); }, 300);
+    load();
+  });
+}
+
+/// Use the camera: a page is scanned, anything else is a photo, one or
+/// several (SPEC.md §19.1). Gives a JPEG file for each, or null if the
+/// person gave up.
+async function useCamera() {
+  const pages = [];
+  for (;;) {
+    const picture = await camera(pages.length ? `Picture ${pages.length + 1}` : 'Take a picture',
+      'A page on something darker is outlined');
+    if (!picture) {
+      // Giving up on a later one keeps those already done.
+      if (pages.length) break;
+      return null;
+    }
+    const got = await adjustPage(picture, pages.length + 1);
+    if (got === 'again') continue;
+    if (!got) {
+      if (pages.length) break;
+      return null;
+    }
+    pages.push(got);
+    if (!got.more) break;
+  }
+  const at = stamp();
+  const files = [];
+  toast(pages.length > 1 ? `Attaching ${pages.length} pictures.` : 'Attaching the picture.');
+  for (const [i, { page, plain }] of pages.entries()) {
+    const blob = await new Promise((r) => page.toBlob(r, 'image/jpeg', PICTURE_QUALITY));
+    if (!blob) throw 'The picture could not be made.';
+    const name = `${plain ? 'photo' : 'scan'}-${at}${pages.length > 1 ? `-${i + 1}` : ''}.jpg`;
+    files.push(new File([blob], name, { type: 'image/jpeg' }));
+  }
+  return files;
+}
+
+/// The ways to bring a file in. Each file that comes is given to `take`.
+function fileWays(take) {
+  const using = (get) => async () => {
+    try {
+      const got = await get();
+      for (const file of [].concat(got || [])) await take(file);
+    } catch (err) {
+      sheet('That could not be attached', h('p', null, String(err)), h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
+    }
+  };
+  return h('div.pair', null,
+    h('button.link', { type: 'button', onclick: using(useCamera) }, 'Use the camera'),
+    h('button.link', { type: 'button', onclick: using(() => chooseFile()) }, 'Attach a file'));
+}
+
+/// The warning that some device may refuse a file with something attached.
+function olderCaution(space) {
+  const older = overview.spaces.find((s) => s.id === space)?.older || [];
+  return older.length > 0 && h('p.small.caution', null,
+    `${older.join(' and ')} ${older.length === 1 ? 'is' : 'are'} not known to have a Top Drawer new enough for attached files. An older one will refuse the file you send it until it is updated. Nothing is lost: it goes in once that device has the new version.`);
+}
+
+function filesSection(space, id, item) {
+  const at = { space, item: id };
   const open = async (f) => {
     try {
       if (!f.here) {
@@ -2484,21 +2815,15 @@ function filesSection(space, id, item) {
     'It goes from this item on every device in this space the next time they sync.', 'Remove',
     async () => { await call('detach', { ...at, file: f.id }); toast('Removed'); render(); });
 
-  // Devices that may refuse a file with something attached in it.
-  const older = overview.spaces.find((s) => s.id === space)?.older || [];
-
   return h('section.section.files', null,
     h('h2', null, 'Files'),
-    older.length > 0 && !item.closed && h('p.small.caution', null,
-      `${older.join(' and ')} ${older.length === 1 ? 'is' : 'are'} not known to have a Top Drawer new enough for attached files. An older one will refuse the file you send it until it is updated. Nothing is lost: it goes in once that device has the new version.`),
+    !item.closed && olderCaution(space),
     item.files.length > 0 && h('div.card', null, item.files.map((f) => h('div.row', null, glyph(f.picture ? 'picture' : 'document'),
       h('span.text', null, h('div.title', null, f.name),
         h('div.sub.wrap', null, f.here ? showSize(f.size) : `${showSize(f.size)} · Not on this device yet`)),
       h('button.link', { 'aria-label': `Open ${f.name}`, onclick: () => open(f) }, 'Open'),
       !item.closed && h('button.link.danger', { 'aria-label': `Remove ${f.name}`, onclick: () => remove(f) }, 'Remove')))),
-    !item.closed && h('div.pair', null,
-      h('button.link', { onclick: attachWith(choose) }, 'Attach a file'),
-      h('button.link', { onclick: attachWith(takePhoto) }, 'Take a photo')),
+    !item.closed && fileWays((file) => attachFile(space, id, file)),
     item.files.some((f) => !f.picture) && h('p.soft.small', null,
       'Pictures are shown inside Top Drawer. Any other file is opened by another app, which is given an unlocked copy for ten minutes.'));
 }
@@ -2796,9 +3121,30 @@ async function showEdit({ space, item: id, type }) {
     sheet('Add a field', form);
   };
 
+  // Files chosen here wait for Save: until then there may be no item to
+  // attach them to.
+  const waiting = [];
+  const waitingList = h('div');
+  const drawWaiting = () => waitingList.replaceChildren(...(waiting.length ? [h('div.card', null, waiting.map((f, i) =>
+    h('div.row', null, glyph(f.mime.startsWith('image/') ? 'picture' : 'document'),
+      h('span.text', null, h('div.title', null, f.name), h('div.sub.wrap', null, `${showSize(f.bytes.length)} · Attached when you save`)),
+      h('button.link.danger', { type: 'button', 'aria-label': `Remove ${f.name}`, onclick: () => { waiting.splice(i, 1); drawWaiting(); } }, 'Remove'))))] : []));
+  const already = item.files?.length || 0;
+  const filesPart = h('section.section.files', null,
+    h('h2', null, 'Files'),
+    olderCaution(space),
+    already > 0 && h('p.soft.small', null, `${count(already, 'file')} already attached. They are opened and removed from the item itself.`),
+    waitingList,
+    fileWays(async (file) => {
+      if (already + waiting.length >= 20) throw 'An item can have 20 files at most.';
+      waiting.push(await readyFile(file));
+      drawWaiting();
+    }));
+
   const errorLine = h('p.error');
   const form = h('form.edit', null, fields,
     h('button.link.add-field', { type: 'button', onclick: addField }, icon('plus', 20), 'Add a field'),
+    filesPart,
     errorLine,
     h('footer.dock', null, h('button.btn.primary', { type: 'submit' }, icon('check', 20), 'Save')));
   submit(form, errorLine, async () => {
@@ -2811,9 +3157,20 @@ async function showEdit({ space, item: id, type }) {
       set.push({ name: row.name, kind: row.kind, value, long: row.long });
     }
     const saved = await call('save_item', { space, item: id, type: item.type, set });
+    // The item is saved whatever becomes of its files; one that will not
+    // attach is said so, and the rest still go on.
+    const failed = [];
+    for (const f of waiting) {
+      try {
+        await call('attach', { space, item: id || saved, name: f.name, mime: f.mime, data: toB64(f.bytes) });
+      } catch (err) {
+        failed.push(`${f.name}: ${err}`);
+      }
+    }
     toast('Saved');
     if (id) history.back();
     else go('item', { space, item: saved }, true);
+    if (failed.length) sheet('Saved, but not everything was attached', failed.map((line) => h('p', null, line)), h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
   });
 
   draw(
