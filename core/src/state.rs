@@ -476,6 +476,12 @@ impl State {
         self.items.iter().filter(|(_, it)| !it.is_deleted()).map(|(&id, it)| (id, it))
     }
 
+    /// The lowest level of the format an app must speak to hold all of
+    /// this (SPEC.md §6.1).
+    pub(crate) fn level(&self) -> u32 {
+        if self.items.values().any(|it| !it.files.is_empty()) { 2 } else { 1 }
+    }
+
     /// The files attached to items that are not deleted.
     pub fn live_blobs(&self) -> BTreeSet<BlobId> {
         self.items().flat_map(|(_, it)| it.files().map(|(hash, _)| hash)).collect()

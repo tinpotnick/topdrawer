@@ -231,9 +231,17 @@ back brings it.
 **Removing.** Press **Remove** beside a file. It goes from the item on
 every device in the space as they hear.
 
-Everyone in a shared space must have a version of Top Drawer that can
-attach files before anyone attaches one. An older version will refuse the
-file that carries it.
+**Older versions.** Attached files need a recent Top Drawer on every device
+in the space. If one of them is not known to be up to date, the Files
+section says which, before you attach anything. A device with an older
+version will not take in a file that carries an attached file: it says it
+was made by a newer Top Drawer and asks to be updated. Nothing is lost.
+Update that device, open the file again, and it goes in. (The very first
+version, 0.1.0, says the file is damaged instead. It is not; the cure is
+the same.)
+
+Top Drawer learns what version a device has from the files it sends, so a
+device you have just added is named until its first file comes back.
 
 ## Importing from another app
 
@@ -337,6 +345,17 @@ it comes to the front and takes the file; a second copy never starts.
 It does not matter which way round or how often you do this, and nothing is
 lost if you both change things before swapping files. If you both changed
 the same detail, Top Drawer keeps both and marks it for you to check.
+
+### When a file says it was made by a newer Top Drawer
+
+Now and then a new version adds something an older one cannot hold, such as
+attached files. If someone uses it and your device has the older version,
+the file they send is not taken in, and Top Drawer says so. Update Top
+Drawer on your device and open the same file again. Until then, nothing in
+that file is on your device, and nothing in it has been lost.
+
+Under **People and devices**, a device shown as **Has an older Top Drawer**
+is one that would refuse such a file.
 
 ## Backup
 

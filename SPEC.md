@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.44 (2026-12-28). Everything here is open to change.
+Status: draft 0.45 (2026-12-28). Everything here is open to change.
 
 ## 1. The idea
 
@@ -489,6 +489,56 @@ body        XChaCha20-Poly1305( signature 64 ‖ DEFLATE( CBOR(Bundle) ) )
   bytes once keys have been exchanged.
 - Never embed in an image: messengers recompress pictures. Always send as a
   document/file.
+
+### 6.1 Format levels (agreed and built 2026-12-28)
+
+**Why.** Attached files (§19) added two kinds of op. An app from before
+them cannot read such an op, and refused the whole file as "damaged or
+altered", which is untrue and frightening, and tells the person nothing
+about what to do. Refusing is right; the words were wrong, and the sender
+was given no warning either.
+
+**The level.** One number for the format of what passes between devices
+and is kept on them. It goes up by one whenever something is added that an
+earlier app could not take in. Level 1 is the first release; level 2 adds
+attached files. It is not the app's version: most releases change nothing
+here.
+
+- Every bundle says what its sender **speaks** (its app's level) and what
+  the bundle **needs** (the highest level of anything in it: each op has a
+  level, and so has a snapshot's content). Both are inside the encrypted
+  body. An app from before levels says neither, and counts as level 1.
+- **Receiving.** A bundle that needs more than this app speaks is refused
+  whole, before any op in it is read, and the person is told: made by a
+  newer Top Drawer, update this device, open it again, nothing is lost.
+  Nothing is lost because nothing was acknowledged: the sender goes on
+  including those changes until this device reports having them (§5.3).
+  A welcome is a bundle and is treated the same.
+- **Why refuse, and not take what is understood.** Ops from one author are
+  numbered without gaps (§4.2), and an op is folded into the data and
+  dropped once everyone has it (§5.6). A device that skipped an op it did
+  not understand could never apply it later. Holding back the whole file
+  until the app is updated loses nothing and needs no new machinery.
+- **Needs is what is in the file, not who made it.** A newer app that has
+  used nothing new makes files an older app takes in as before. A household
+  is held up only when someone uses the new thing.
+- **Sending.** Each replica remembers what every other member last said it
+  speaks. A member that has not been heard from, or whose app predates
+  levels, is taken to speak level 1. Where using something would make a
+  file some member is not known to be able to read, the app says so first,
+  by name. Built for attached files: the Files section of an item names the
+  devices, and People and devices marks them. The warning goes when a file
+  from that device shows it has caught up. It is a warning, not a bar: the
+  person may know the other phone was updated yesterday.
+
+**What this cannot mend.** The first release (0.1.0) knows nothing of
+levels and will still call such a file damaged. The sender is warned, which
+is the half that can be done from here.
+
+**Not covered.** Backups and the move file carry no level. An older app
+restoring a newer backup takes the items and silently leaves what it does
+not know (attached files). A device being moved to is, in practice, newly
+installed.
 
 ## 7. Security
 
@@ -1936,11 +1986,11 @@ or cropping it, several pages into one file, or reading the text.
 - **Import and export (§16)**: neither carries attached files. An import
   lists them as not taken, as before.
 
-**Compatibility.** An app from before this refuses a file from another
-device that contains an attaching, as damaged: it does not know the op.
-Every device in a space must be updated before anyone in it attaches a
-file. There is no version negotiation to make this kinder; at this stage
-there is one household using it.
+**Compatibility.** Attached files are level 2 of the format (§6.1). An
+app that speaks only level 1 refuses a file that contains one and says
+that it needs updating; the first release says "damaged" instead. Before
+attaching, the app names any device in the space not known to speak
+level 2.
 
 **Limits, stated plainly.**
 - A file is only as private as the least careful app it is opened with.

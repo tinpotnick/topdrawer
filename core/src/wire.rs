@@ -386,14 +386,14 @@ impl Replica {
             // if what it carries shows the sender was let in and the file
             // is signed with the key it was let in under.
             let mut trial = self.clone();
-            let receipt = trial.open_parsed(&h, None, blobs).map_err(|_| UnknownSender(h.sender))?;
+            let receipt = trial.open_parsed(&h, None, blobs).map_err(|e| if matches!(e, Newer(_)) { e } else { UnknownSender(h.sender) })?;
             *self = trial;
             return Ok(receipt);
         };
         // Whatever goes wrong with a removed device's bundle, that it was
         // removed is the reason worth giving.
         let removed = self.sender_key(h.sender).is_err();
-        self.open_parsed(&h, Some(sign_key), blobs).map_err(|e| if removed { Removed(h.sender) } else { e })
+        self.open_parsed(&h, Some(sign_key), blobs).map_err(|e| if removed && !matches!(e, Newer(_)) { Removed(h.sender) } else { e })
     }
 
     /// `sign_key` is the sender's, when this replica knows the sender. With

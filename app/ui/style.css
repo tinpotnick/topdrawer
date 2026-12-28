@@ -83,6 +83,7 @@ svg { display: block; flex: none; }
 
 .soft { color: var(--soft); }
 .small { font-size: 0.875rem; }
+.caution { background: var(--amber-wash); color: var(--ink); padding: 10px 14px; border-radius: 14px; margin: 0 0 10px; }
 .grow { flex: 1; min-width: 0; }
 
 /* ---- movement ---- */

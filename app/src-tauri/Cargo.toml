@@ -1,6 +1,6 @@
 [package]
 name = "topdrawer-app"
-version = "0.1.0"
+version = "0.1.1"
 description = "Top Drawer"
 edition = "2021"
 

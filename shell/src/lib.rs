@@ -467,6 +467,7 @@ impl Open {
                 // Set when a file is owed just to say what has arrived.
                 "owes": people::owes(replica, entry),
                 "waiting": people::waiting(replica),
+                "older": people::older(replica),
             }));
             for (id, item) in replica.state().items() {
                 if let Some(due) = due(item, today).filter(|d| d.level != "none") {

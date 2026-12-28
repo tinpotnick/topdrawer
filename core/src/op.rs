@@ -89,6 +89,17 @@ pub enum OpBody {
     Keep { space: SpaceId, label: String, file: Blob },
 }
 
+impl OpBody {
+    /// The lowest level of the format (SPEC.md §6.1) an app must speak to
+    /// understand this op.
+    pub fn level(&self) -> u32 {
+        match self {
+            OpBody::AddBlobRef { .. } | OpBody::DelBlobRef { .. } => 2,
+            _ => 1,
+        }
+    }
+}
+
 /// An op exactly as its author encoded it, with the author's signature over
 /// those bytes. Kept and forwarded verbatim, never re-encoded.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
