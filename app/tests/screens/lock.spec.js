@@ -27,7 +27,8 @@ test('the store locks itself under a half-filled form: Save asks to unlock, then
   await d.call('lock');
   await page.click('.dock button');
   // Locked means out of sight and out of reach, not gone.
-  expect(await page.locator('form.edit').evaluate((f) => f.closest('[inert]') !== null)).toBe(true);
+  // The cover is drawn a moment after the press, once the store has answered.
+  await expect.poll(() => page.locator('form.edit').evaluate((f) => f.closest('[inert]') !== null)).toBe(true);
   // A wrong passphrase is refused where it was typed.
   await page.fill('#cover input[type=password]', 'not the one');
   await page.click('#cover button[type=submit]');
