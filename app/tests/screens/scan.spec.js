@@ -1,0 +1,156 @@
+// Scanning a document (SPEC.md §19.1): the page is found in the picture,
+// pulled square and cleaned, one page or several. And files on an item
+// that is still being written.
+import { test, expect, signIn, PHONE } from './helpers.js';
+
+test.use({ viewport: PHONE });
+
+/// Where the made-up page sits in the made-up photo, clockwise from the
+/// top left: tilted, and seen from one side.
+const PAGE = [[300, 150], [1300, 250], [1200, 1050], [250, 950]];
+const SIZE = [1600, 1200];
+
+/// A photo of a white page on a dark table, with a red mark in the page's
+/// top left corner and some lines of writing. `page` false gives the
+/// table alone.
+const photo = async (page, withPage = true) => Buffer.from(await page.evaluate(async ([corners, [w, h], withPage]) => {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#3a3530';
+  ctx.fillRect(0, 0, w, h);
+  if (withPage) {
+    ctx.fillStyle = '#e6e2da';
+    ctx.beginPath();
+    corners.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#c00000';
+    ctx.fillRect(360, 230, 120, 90);
+    ctx.fillStyle = '#222';
+    for (let line = 0; line < 8; line++) ctx.fillRect(420, 420 + line * 60, 640, 14);
+  }
+  const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}, [PAGE, SIZE, withPage]), 'base64');
+
+/// There is no camera here, so the picture is chosen instead.
+const give = async (page, buffer) => {
+  await expect(page.locator('.sheet')).toContainText('The camera cannot be used here');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('text=Use a picture from this device')]);
+  await chooser.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer });
+  await page.waitForSelector('.crop');
+};
+
+/// Where the four corners have been put, as shares of the picture.
+const corners = (page) => page.locator('.corner').evaluateAll((all) => all.map((c) => [parseFloat(c.style.left) / 100, parseFloat(c.style.top) / 100]));
+
+/// The colour at a place in the picture being shown, as shares of it.
+const colourAt = (page, x, y) => page.locator('img.attached').evaluate(async (img, [x, y]) => {
+  await img.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  return [...ctx.getImageData(Math.round(x * canvas.width), Math.round(y * canvas.height), 1, 1).data.slice(0, 3)];
+}, [x, y]);
+
+test('a page is found in a photo, pulled square, cleaned and attached', async ({ page, device }) => {
+  const mine = await device();
+  const space = await mine.setUp('Bob', 'Phone');
+  const item = await mine.add(space, 'note', { title: 'Passport' });
+  await signIn(page, mine, 'Bob', 'Phone');
+  await page.click('.row:has(.title:text-is("Passport"))');
+
+  await page.click('text=Scan a document');
+  await give(page, await photo(page));
+  await expect(page.locator('.sheet')).toContainText('Check the four corners');
+  const found = await corners(page);
+  PAGE.forEach(([x, y], i) => {
+    expect(Math.abs(found[i][0] - x / SIZE[0])).toBeLessThan(0.02);
+    expect(Math.abs(found[i][1] - y / SIZE[1])).toBeLessThan(0.02);
+  });
+  // What it will look like is shown before anything is attached.
+  expect(await page.locator('.crop-result').evaluate((c) => c.width)).toBeGreaterThan(100);
+
+  await page.click('text=Attach this page');
+  await expect(page.locator('.files .row .title')).toHaveText([/^scan-.*\.jpg$/]);
+  const kept = (await mine.call('item', { space, item })).files[0];
+  expect(kept.picture).toBe(true);
+
+  // The scan is the page and nothing else: about as wide and tall as the
+  // page was, white to its edges, the red mark still top left, ink dark.
+  await page.click('button[aria-label^="Open scan-"]');
+  const [w, h] = await page.locator('img.attached').evaluate(async (img) => { await img.decode(); return [img.naturalWidth, img.naturalHeight]; });
+  expect(w / h).toBeGreaterThan(1.15);
+  expect(w / h).toBeLessThan(1.35);
+  for (const [x, y] of [[0.02, 0.03], [0.98, 0.03], [0.98, 0.97], [0.02, 0.97], [0.5, 0.15]]) {
+    for (const part of await colourAt(page, x, y)) expect(part).toBeGreaterThan(235);
+  }
+  const [r, g, b] = await colourAt(page, 0.16, 0.16);
+  expect(r).toBeGreaterThan(150);
+  expect(g).toBeLessThan(80);
+  expect(b).toBeLessThan(80);
+  for (const part of await colourAt(page, 0.5, 0.345)) expect(part).toBeLessThan(90);
+});
+
+test('several pages are scanned in one go, and a page that cannot be found is set by hand', async ({ page, device }) => {
+  const mine = await device();
+  const space = await mine.setUp('Bob', 'Phone');
+  await mine.add(space, 'note', { title: 'Tenancy' });
+  await signIn(page, mine, 'Bob', 'Phone');
+  await page.click('.row:has(.title:text-is("Tenancy"))');
+
+  await page.click('text=Scan a document');
+  await give(page, await photo(page));
+  await page.click('text=Add another page');
+
+  // The second picture has no page to find: the corners start at the
+  // picture's own, and can be moved with the keyboard as well as dragged.
+  await expect(page.locator('.sheet h2')).toHaveText('Page 2');
+  await give(page, await photo(page, false));
+  await expect(page.locator('.sheet')).toContainText('could not be found');
+  expect(await corners(page)).toEqual([[0, 0], [1, 0], [1, 1], [0, 1]]);
+  await page.focus('button[aria-label="Top left corner"]');
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('Shift+ArrowDown');
+  const moved = (await corners(page))[0];
+  expect(moved[0]).toBeGreaterThan(0.04);
+  expect(moved[1]).toBeGreaterThan(0.04);
+  await page.selectOption('select[aria-label="How it should look"]', 'grey');
+
+  await page.click('text=Attach 2 pages');
+  await expect(page.locator('.files .row .title')).toHaveText([/^scan-.*-page-1\.jpg$/, /^scan-.*-page-2\.jpg$/]);
+});
+
+test('a new item takes files before it is saved', async ({ page, device }) => {
+  const mine = await device();
+  const space = await mine.setUp('Bob', 'Phone');
+  await signIn(page, mine, 'Bob', 'Phone');
+  await page.click('.fab');
+  await page.click('.sheet .row:has-text("Note")');
+  await page.waitForSelector('form.edit');
+  await page.fill('form.edit [aria-label="Title"]', 'Boiler');
+
+  // Every way of adding a file is offered while the item is being written.
+  await expect(page.locator('form.edit .files .pair button')).toHaveText(['Scan a document', 'Take a photo', 'Attach a file']);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('text=Attach a file')]);
+  await chooser.setFiles({ name: 'manual.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 made up') });
+  const [again] = await Promise.all([page.waitForEvent('filechooser'), page.click('text=Attach a file')]);
+  await again.setFiles({ name: 'not wanted.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 other') });
+  await expect(page.locator('form.edit .files .row .sub')).toHaveText([/Attached when you save/, /Attached when you save/]);
+  await page.click('button[aria-label="Remove not wanted.pdf"]');
+  // What was typed is still there.
+  await expect(page.locator('form.edit [aria-label="Title"]')).toHaveValue('Boiler');
+
+  await page.click('.dock button');
+  await expect(page.locator('h1').first()).toHaveText('Boiler');
+  await expect(page.locator('.files .row .title')).toHaveText(['manual.pdf']);
+  const items = (await mine.call('overview')).spaces.find((s) => s.id === space);
+  expect(items).toBeTruthy();
+});

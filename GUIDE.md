@@ -204,13 +204,40 @@ you can sign in. If the phone is lost, the codes are not lost with it.
 ## Attaching files
 
 A scan of a policy, a photo of a passport, a letter as a PDF: any item can
-have files attached. Open the item and look for **Files**.
+have files attached. Look for **Files** on the item, or on the form while
+you are adding or editing one. On the form, a file you add is attached when
+you press **Save**.
 
+- **Scan a document** is for a page: a passport, a policy, a letter. It
+  is described below.
+- **Take a photo** is for anything else, such as the label on a boiler.
 - **Attach a file** lets you choose one from the device.
-- **Take a photo** uses the camera inside Top Drawer. The photo is kept
-  only in Top Drawer: it does not go to your phone's gallery or anywhere
-  your photos are backed up to. Fill the picture with the page, in good
-  light.
+
+The camera is used inside Top Drawer. A scan or a photo is kept only in
+Top Drawer: it does not go to your phone's gallery or anywhere your photos
+are backed up to.
+
+### Scanning a document
+
+1. Lay the page flat on something darker than it, such as a table, in good
+   light. Press **Scan a document**, fit the whole page in, and press
+   **Take the picture**.
+2. Top Drawer shows the picture with a line round the page and a round
+   handle on each corner. **Check each handle sits on a corner of the
+   page**, and drag any that do not. Top Drawer finds the page by looking
+   for something light on something dark; on a pale table or in poor light
+   it can miss, and it says so when it cannot find the page at all.
+3. Below the picture is how the scan will look: straightened, with the
+   table gone. **How it should look** changes it between white paper with
+   dark ink, black and white, and as it was taken.
+4. Press **Attach this page**. For a document of several pages, press **Add
+   another page** instead and carry on; each page is attached as a picture
+   of its own.
+
+**Turn it round** turns the picture if it is on its side. **Use the whole
+picture** moves the handles to the edges. **Take it again** goes back to
+the camera. Where there is no camera, such as on most computers, **Use a
+picture from this device** does the same with a photo you already have.
 
 A file can be up to 10 MB, and an item can have up to 20. A large picture
 is made smaller as it is attached, small enough to send easily and still
@@ -557,8 +584,10 @@ address in your browser.
   return, the codes are backed up and shared, and are not lost with a
   phone. If you would rather keep the two apart for a particular account,
   use a separate authenticator app for that one.
-- **The camera** is used only while you are scanning a code. The pictures
-  are looked at on the device and not kept. A picture you choose yourself,
+- **The camera** is used only while you are scanning a code or a document,
+  or taking a photo to attach. Pictures of a code are looked at on the
+  device and not kept. A scan or photo you attach is kept in Top Drawer
+  and nowhere else. A picture you choose yourself,
   such as a screenshot of a code, stays wherever you saved it: delete it
   afterwards, because anyone with that picture can make your codes.
 - **Files you import and files you export.** These are plain files that
@@ -614,8 +643,9 @@ address in your browser.
 ## Not built yet
 
 - Scanning the code on the emergency sheet; for now the words are typed.
-- Straightening or cropping a photo of a page, and putting several pages
-  into one file.
+- Putting several scanned pages into one file; each page is a picture of
+  its own.
+- Reading the words in a scan, so that it can be searched.
 - Bringing attached files across when importing from another app.
 - Passkeys.
 - Moving straight from another app on the same phone without a file.

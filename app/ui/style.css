@@ -531,3 +531,13 @@ body.wide.solo #app, body.wide.solo #layer { grid-column: 2 / 4; padding-inline:
 .side-btn .dot, .tab .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #ffd166; }
 .tab .dot { display: inline-block; margin-left: 7px; vertical-align: 1px; }
 .more-in { display: block; min-height: 40px; margin: 6px 4px 0; }
+
+/* Scanning a page: the picture, with the four corners to drag. */
+.crop { position: relative; margin: 0 14px 10px; touch-action: none; user-select: none; }
+.crop-picture { display: block; width: 100%; height: auto; max-height: 52vh; border-radius: 6px; background: #000; }
+.crop-outline { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.crop-outline polygon { fill: rgba(255, 255, 255, 0.12); stroke: var(--amber); stroke-width: 3; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.corner { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; padding: 0; border: 0; border-radius: 50%; background: none; touch-action: none; cursor: grab; }
+.corner::after { content: ""; position: absolute; inset: 11px; border-radius: 50%; background: #fff; border: 3px solid var(--amber); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
+.corner:focus-visible::after { outline: 3px solid var(--ink); outline-offset: 2px; }
+.crop-result { display: block; max-width: 100%; max-height: 34vh; margin: 4px auto 14px; border-radius: 6px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15); background: #fff; }
