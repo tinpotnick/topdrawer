@@ -23,7 +23,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use topdrawer_core::vault::{self, Key, Stretch};
-use topdrawer_core::{Card, Entropy, Joining, Replica, SpaceId};
+use topdrawer_core::{Card, Entropy, Joining, Replica, ReplicaId, SpaceId};
 
 /// The store key sealed under a passphrase.
 const KEY_FILE: [u8; 4] = *b"TDK1";
@@ -82,6 +82,31 @@ pub struct Profile {
     /// recovery words when they were shown. The words are not kept.
     #[serde(default)]
     pub backup_key: Option<Key>,
+    /// This device is waiting to take over from another (SPEC.md §7.8).
+    #[serde(default)]
+    pub moving: Option<PendingMove>,
+    /// This device has made the file that hands everything to another.
+    #[serde(default)]
+    pub moved: Option<Moved>,
+}
+
+/// On the new device, between showing its code and opening the file.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PendingMove {
+    /// Holds the one-time pairing key.
+    pub joining: Joining,
+    /// What the old device showed once it had made the file.
+    #[serde(default)]
+    pub check: Option<Vec<u8>>,
+}
+
+/// On the old device, once the file has been made.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Moved {
+    /// The name of the device that takes over, and the id it was let in under.
+    pub device: String,
+    pub replica: ReplicaId,
+    pub at: u64,
 }
 
 /// Between showing an invite and opening the welcome (SPEC.md §7.4).
@@ -223,6 +248,25 @@ impl Store {
         let _ = fs::remove_file(self.dir.join(DEVICE_KEY));
     }
 
+    /// Take everything Top Drawer keeps on this device away. The profile
+    /// goes first: without it the device counts as new, whatever is left.
+    pub fn erase(&self) -> Result<(), String> {
+        let fail = |e: std::io::Error| format!("This device could not be cleared: {e}.");
+        match fs::remove_file(self.dir.join(PROFILE)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(fail(e)),
+            _ => {}
+        }
+        for entry in fs::read_dir(&self.dir).map_err(fail)?.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.ends_with(".tds") || name.ends_with(".tds.new") {
+                fs::remove_file(entry.path()).map_err(fail)?;
+            }
+        }
+        self.discard_keys();
+        Ok(())
+    }
+
     pub fn has_profile(&self) -> bool {
         self.dir.join(PROFILE).exists()
     }
@@ -299,7 +343,7 @@ mod tests {
         let store = Store::new(&dir);
         let mut entropy = OsEntropy;
         let old = store.create_with_passphrase("the old one", &mut entropy).unwrap();
-        let profile = Profile { version: 1, person: "Bob".into(), device: "Laptop".into(), spaces: vec![], joining: None, backup_key: None };
+        let profile = Profile { version: 1, person: "Bob".into(), device: "Laptop".into(), spaces: vec![], joining: None, backup_key: None, moving: None, moved: None };
         store.save_profile(&old, &profile, &mut entropy).unwrap();
         let sealed = |key: &Key, entropy: &mut OsEntropy| vault::seal(vault::STORE, b"", key, b"a space", entropy);
         store.write("one.tds", &sealed(&old, &mut entropy)).unwrap();

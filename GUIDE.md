@@ -376,6 +376,42 @@ Open **⋯**, then **Take off this device**. The space and everything in it
 goes from this device only. If nobody else has the space and you have no
 backup, it is gone for good.
 
+## Moving to a new phone or computer
+
+When you get a new device, the old one can hand everything over: every
+space, and your place in the ones you share. You need both devices with
+you, and the old one must still work.
+
+1. **On the new device**, install Top Drawer and set it up with your name.
+   Press **☰** (on a computer, **This device**), then **Move to a new
+   device**, then **This is the new device**. It shows a code.
+2. **On the old device**, press **☰**, then **Move to a new device**, then
+   **This is the old device**. Scan the new device's code. It lists what
+   will go. Press **Move everything**.
+3. The old device now shows a code of its own. **Scan it with the new
+   device.** This is how the new device knows which file to trust.
+4. On the old device press **Send the file**, and send it to the new device
+   any way you like. Only the new device can open it.
+5. **Open the file on the new device.** Everything is there.
+6. If you share a space, **send a file** from the new device to the others
+   in it. That file tells their devices that the new one has taken over
+   from the old one. They do not need to do anything but open it.
+7. Back on the old device, press **Clear this device**. Do this only once
+   the new device shows everything. It removes everything Top Drawer keeps
+   on the old device.
+
+Your recovery words carry on working on the new device. Make a fresh backup
+there when you next can.
+
+If the file goes astray, the old device can make it again; scan its new
+code again too. If you give up, choose **The move did not happen** on the
+old device and it carries on as before.
+
+**If the old device is lost or broken**, it cannot hand anything over. For
+a space you share, join it again from someone who has it (see "Sharing a
+space with someone"), then remove the lost device. For anything that was on
+the lost device alone, bring it back from a backup.
+
 ## If a device is lost
 
 Open the space, press the line under its name, and **Remove** the device. It
@@ -411,6 +447,15 @@ address in your browser.
   in, what you had typed is kept, hidden behind the unlock screen, until
   you unlock or close the app. It is held in memory only, never saved
   unprotected.
+- The file that moves everything to a new device is encrypted so that only
+  that device can open it, and it is checked against a code read off the
+  old device's screen. It holds everything, so delete it from wherever you
+  sent it once the move is done; nobody else can open it, but there is no
+  reason to leave it lying about.
+- Clearing the old device after a move deletes Top Drawer's files from it.
+  They were encrypted, and stay so. It does not scrub the device's storage,
+  so before selling or giving away a phone, reset the phone itself as you
+  would anyway.
 - A web address you open from an item is opened by your browser, not by
   Top Drawer. Top Drawer passes the browser that address and nothing
   else. Your browser, and the site, will know you went there, as with any

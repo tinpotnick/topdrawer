@@ -11,6 +11,7 @@ mod cover;
 mod exchange;
 mod generate;
 mod money;
+mod moving;
 mod people;
 mod site;
 mod store;
@@ -152,6 +153,18 @@ impl<E: Entropy> Shell<E> {
                 self.open = None;
                 Ok(self.status())
             }
+            // Everything Top Drawer keeps here is taken away, and the device
+            // is as it was before set-up. Only a device that has handed
+            // everything to another is offered this (SPEC.md §7.8).
+            "erase" => {
+                let open = self.open.as_ref().ok_or("Top Drawer is locked.")?;
+                if open.profile.moved.is_none() {
+                    return Err("Only a device that has been moved to another can be cleared.".into());
+                }
+                self.store.erase()?;
+                self.open = None;
+                Ok(self.status())
+            }
             _ => self.call_open(command, args, now),
         }
     }
@@ -183,6 +196,8 @@ impl<E: Entropy> Shell<E> {
             spaces: vec![SpaceEntry { id: replica.space(), name: text(args, "space")?, sent: 0, owed_files: 0, owed_changes: 0 }],
             joining: None,
             backup_key: None,
+            moving: None,
+            moved: None,
         };
         // The profile goes last: until it exists the device counts as new.
         self.store.save_space(&key, &replica, &mut self.entropy)?;
@@ -389,7 +404,7 @@ impl<E: Entropy> Shell<E> {
             }
             other => match people::call(other, args, now, open, store, entropy) {
                 Some(done) => done,
-                None => match backup::call(other, args, now, open, store, entropy) {
+                None => match backup::call(other, args, now, open, store, entropy).or_else(|| moving::call(other, args, now, open, store, entropy)) {
                     Some(done) => done,
                     None => exchange::call(other, args, now, open, store, entropy)
                         .unwrap_or_else(|| Err(format!("Unknown command \"{other}\"."))),
@@ -462,6 +477,8 @@ impl Open {
             "coming_up": coming.into_iter().map(|c| c.2).collect::<Vec<_>>(),
             "templates": TEMPLATES,
             "joining": people::join_view(self),
+            "moving": moving::view(self),
+            "moved": moving::moved_view(self),
             "backup": backup::status(self),
         })
     }

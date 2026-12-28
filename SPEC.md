@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.42 (2026-12-27). Everything here is open to change.
+Status: draft 0.43 (2026-12-28). Everything here is open to change.
 
 ## 1. The idea
 
@@ -584,12 +584,28 @@ introduction.
 The welcome file is useless to anyone else: it only opens with a key that
 existed for a few minutes on the joiner's phone. Adding your own second device
 is the same flow. Members not in the room learn of the newcomer through the
-relayed `AddReplica` op, after which they can open its bundles. Because the
+`AddReplica` op, relayed by anyone, the newcomer included (changed
+2026-12-28, see below). Because the
 welcome passes on the other members' chain positions, the newcomer can open
 their bundles straight away, even ones made before they had heard of it.
 
 Admitting the same invite twice is harmless and produces a fresh welcome, in
 case the first went astray.
+
+**A bundle from a device not heard of (changed 2026-12-28).** Until this
+date a member refused a bundle whose sender it did not know, and had to be
+told of the newcomer by an older member first. That made it impossible for
+a device to take over from one that is gone (§7.8): the only member who
+could vouch for it was the one being retired. Now such a bundle is opened
+on a copy of the replica. The chain key is in its header, sealed to this
+member's box key; the body is decrypted and its signed ops merged (never a
+snapshot). It is kept only if, afterwards, the sender is a current member
+and the bundle's signature verifies under the key the sender was admitted
+with. Otherwise the copy is thrown away and the bundle refused as before.
+Nothing is trusted that was not already: the `AddReplica` op is signed by a
+member this device knows, and would have been accepted from anyone who
+relayed it. The cost is that a stranger can make a device spend the effort
+of one decryption and merge before being refused.
 
 **Welcome file.** Magic `TDW1`, version, space hint 8, sender 16, recipient
 16; then a sealed box (§7.3) to the pairing key, with that header bound in,
@@ -657,6 +673,84 @@ transport cannot see who signed.
 - Until a member hears of a removal, it still sends to the removed device.
 - No recovery authority. See §8.
 
+### 7.8 Moving to a new device (agreed and built 2026-12-28)
+
+**Why.** Found in use, moving two phones to the app's new identifier: a new
+phone is the one thing every household is certain to meet, and as built it
+took knowing that shared spaces are joined again from someone else, that
+spaces of one's own come back from a backup, and that the old device must
+then be removed from each space by hand. The app also refuses Android's own
+phone-to-phone copy, on purpose (§9), so a person who sets up a new phone
+the usual way finds Top Drawer installed and empty. Restoring a backup
+cannot be the answer, for the reasons in §8.2: it must never resume an old
+identity.
+
+**What it is.** The old device, while it still works, lets the new one into
+every space as another device of the same person, and hands it everything
+in one file. The new device then removes the old one. It is pairing (§7.4),
+done for all spaces at once, with the removal added. The new device has an
+identity of its own; nothing is copied that would let it pass as the old.
+
+1. **The new device shows a code** (`tdmove:1:…`): an invite as in §7.4,
+   under a prefix of its own so that it cannot be taken for a request to
+   join one space, nor the other way about.
+2. **The old device scans it**, shows what will go, and on a second press
+   admits the new device to every space it is a member of, as a device of
+   the person this device belongs to there. It makes **the move file**: for
+   each space the old device's name for it, its card (§7.4 step 3) and the
+   welcome; and the key its backups are made with, so the same recovery
+   words go on working.
+3. **The old device shows a code** (`tdfrom:1:…`): SHA-256 over
+   `topdrawer/v1/move` and the whole file. This does the job the card does
+   in pairing: what was read off the old device's screen is what makes the
+   file trusted. The cards inside are trusted because the file is.
+4. **The file travels** any way the person likes.
+5. **The new device opens it**: checks it against the scanned code, opens
+   every welcome exactly as in §7.4 step 5, and authors `DelReplica` for the
+   old device in every space. All of it or none. Spaces already on the
+   device are left alone and named. A space on the new device that is empty
+   and unshared makes way (a new device starts with one). The pairing key
+   is destroyed.
+6. **The others hear from the new device's first file**, which carries the
+   admission and the removal together (§7.4, a bundle from a device not
+   heard of). Nothing need be sent from the old device.
+7. **The old device is cleared** by the person, once the new one shows
+   everything: every file Top Drawer keeps there is removed and it is as it
+   was before set-up. This is offered only on a device that has made a move
+   file. A device cannot remove itself (§4.2), and does not need to.
+
+One identity is used by the new device in every space. An op's signature
+covers the space id (§4.2) and a welcome's header names the space, so
+nothing signed for one space can be replayed in another.
+
+**Move file.** Magic `TDM1`, version, recipient replica 16; then a sealed
+box (§7.3) to the pairing key, with that header bound in, of
+DEFLATE(CBOR(person, device, backup key, and for each space: name, card,
+welcome)). Each welcome inside is sealed and signed as usual.
+
+**If it goes wrong.**
+- The file never arrives: the old device can make it again (a fresh file
+  and a fresh code to scan), or say the move did not happen, which removes
+  the device it let in from every space and carries on.
+- The old device is used after the move: its changes reach anyone who has
+  not yet heard of the removal and are kept (§7.5); after that it is
+  refused. The app says on its home screen that it has been moved.
+- The old device is lost or broken: none of this can be used. Shared spaces
+  are joined again from another member and the lost device removed; spaces
+  held alone come back from a backup. The screen that starts a move says so.
+
+**Not carried over:** the record of the last backup (the new device has not
+made one), and backups kept for others' safekeeping under the old device's
+name (§8.3), which stay listed under the removed device until the new one
+makes a backup of its own.
+
+**Limits.** Between steps 2 and 5 the old device has admitted a device that
+may never appear; undoing the move tidies that. Someone who can unlock the
+old device can move everything to a device of theirs: but they could
+already read everything on it. The move file is as safe to send as a
+welcome: it opens only with a key that exists for a few minutes on the new
+device.
+
 ## 8. Backup and recovery
 
 With the ratchet, old bundles in a chat history are unreadable, so message
@@ -703,7 +797,7 @@ An explicit, first-class feature, per space.
   again. New edits are numbered after everything carried over. The same
   phrase goes on protecting the new space's backups. If any other member
   still has the space, pair with them instead — they are more up to date
-  than any backup.
+  than any backup. A device that still works is moved, not restored (§7.8).
 
 Replica ids are never reused.
 

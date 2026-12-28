@@ -824,6 +824,18 @@ impl Replica {
                 *self = trial;
                 Ok(receipt)
             }
+            // A device this one has not heard of is heard out when what it
+            // brings shows it was let in: the op that admitted it, signed
+            // by a member, is among them (SPEC.md §7.4). That is how the
+            // others learn of a device that has taken over from one that
+            // is gone. Only its signed ops are looked at, never a snapshot.
+            Err(ReceiveError::UnknownSender(r)) => {
+                let mut trial = self.clone();
+                let receipt = trial.merge(bundle, false).map_err(|_| ReceiveError::UnknownSender(r))?;
+                trial.sender_key(r)?;
+                *self = trial;
+                Ok(receipt)
+            }
             Err(e) => Err(e),
         }
     }

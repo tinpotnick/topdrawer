@@ -58,13 +58,68 @@ struct Welcome {
 pub enum Kind {
     Bundle,
     Welcome,
+    /// Everything on one device, for the device that takes over from it.
+    Move,
 }
 
 pub fn kind(bytes: &[u8]) -> Option<Kind> {
     match bytes.get(..4)? {
         m if m == MAGIC => Some(Kind::Bundle),
         m if m == WELCOME_MAGIC => Some(Kind::Welcome),
+        m if m == MOVE_MAGIC => Some(Kind::Move),
         _ => None,
+    }
+}
+
+// ---- moving to a new device (SPEC.md §7.8) ---------------------------------
+//
+// "TDM1", version 1, the new device's id 16; then a sealed box to its
+// pairing key, with that header bound in, of DEFLATE(contents). What the
+// contents are is the caller's business: here it is only kept from
+// everyone but the device that showed the code.
+
+const MOVE_MAGIC: &[u8; 4] = b"TDM1";
+const MOVE_HEADER: usize = 4 + 1 + 16;
+const MOVE_DOMAIN: &[u8] = b"topdrawer/v1/move\0";
+
+/// Seal `contents` so that only the device that showed `invite` can read it.
+pub fn seal_move(invite: &Invite, contents: &[u8], entropy: &mut impl Entropy) -> Vec<u8> {
+    let mut out = Vec::with_capacity(MOVE_HEADER + contents.len());
+    out.extend_from_slice(MOVE_MAGIC);
+    out.push(VERSION);
+    out.extend_from_slice(&invite.replica.0);
+    let plain = miniz_oxide::deflate::compress_to_vec(contents, 6);
+    // An invite with a degenerate pairing key gets a file nobody can open.
+    let sealed = crypto::seal(&invite.pairing_key.0, &out, &plain, entropy).unwrap_or_default();
+    out.extend_from_slice(&sealed);
+    out
+}
+
+/// What the old device shows once it has made the file, for the new one to
+/// scan: it ties the file to the screen it was read from, as the card does
+/// for a welcome.
+pub fn move_check(file: &[u8]) -> [u8; 32] {
+    crypto::sha256(&[MOVE_DOMAIN, file])
+}
+
+impl Joining {
+    /// Open a file made by [`seal_move`] for this device. The caller must
+    /// already have compared [`move_check`] with what was scanned.
+    pub fn open_move(&self, file: &[u8]) -> Result<Vec<u8>, ReceiveError> {
+        use ReceiveError::*;
+        match kind(file) {
+            Some(Kind::Move) if file.len() >= MOVE_HEADER => {}
+            _ => return Err(NotABundle),
+        }
+        if file[4] != VERSION {
+            return Err(UnsupportedVersion(file[4]));
+        }
+        let (header, sealed) = file.split_at(MOVE_HEADER);
+        if header[5..21] != self.invite.replica.0 {
+            return Err(NotThisWelcome);
+        }
+        let plain = crypto::unseal(&self.pairing, header, sealed).map_err(|_| Forged)?;
+        miniz_oxide::inflate::decompress_to_vec_with_limit(&plain, MAX_BODY).map_err(|_| Forged)
     }
 }
 const TEXT_PREFIX: &str = "topdrawer:1:";
@@ -261,14 +316,25 @@ impl Replica {
         if h.sender == me {
             return Err(OwnBundle);
         }
-        let (sign_key, _) = self.keys(h.sender).ok_or(UnknownSender(h.sender))?;
+        let Some((sign_key, _)) = self.keys(h.sender) else {
+            // Not heard of. Its file is looked at on a copy, and kept only
+            // if what it carries shows the sender was let in and the file
+            // is signed with the key it was let in under.
+            let mut trial = self.clone();
+            let receipt = trial.open_parsed(&h, None).map_err(|_| UnknownSender(h.sender))?;
+            *self = trial;
+            return Ok(receipt);
+        };
         // Whatever goes wrong with a removed device's bundle, that it was
         // removed is the reason worth giving.
         let removed = self.sender_key(h.sender).is_err();
-        self.open_parsed(&h, sign_key).map_err(|e| if removed { Removed(h.sender) } else { e })
+        self.open_parsed(&h, Some(sign_key)).map_err(|e| if removed { Removed(h.sender) } else { e })
     }
 
-    fn open_parsed(&mut self, h: &Header<'_>, sign_key: crate::PublicKey) -> Result<Receipt, ReceiveError> {
+    /// `sign_key` is the sender's, when this replica knows the sender. With
+    /// `None` the signature is checked after merging, against the key the
+    /// merged ops give the sender: the caller must be working on a copy.
+    fn open_parsed(&mut self, h: &Header<'_>, sign_key: Option<crate::PublicKey>) -> Result<Receipt, ReceiveError> {
         use ReceiveError::*;
         let me = self.me;
 
@@ -305,13 +371,19 @@ impl Replica {
         }
         let sig: [u8; 64] = plain[..64].try_into().expect("length checked");
         let body = miniz_oxide::inflate::decompress_to_vec_with_limit(&plain[64..], MAX_BODY).map_err(|_| Forged)?;
-        crypto::verify(&sign_key.0, BUNDLE_DOMAIN, &[h.raw, &body], &sig).map_err(|_| Forged)?;
+        if let Some(key) = sign_key {
+            crypto::verify(&key.0, BUNDLE_DOMAIN, &[h.raw, &body], &sig).map_err(|_| Forged)?;
+        }
         let bundle: Bundle = from_cbor(&body).ok_or(NotABundle)?;
         if bundle.sender != h.sender {
             return Err(Forged);
         }
 
         let receipt = self.receive(&bundle)?;
+        if sign_key.is_none() {
+            let key = self.sender_key(h.sender)?;
+            crypto::verify(&key.0, BUNDLE_DOMAIN, &[h.raw, &body], &sig).map_err(|_| Forged)?;
+        }
         // Only now, with everything verified and merged, move along the chain.
         self.receiving.insert(
             h.sender,

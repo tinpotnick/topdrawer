@@ -61,6 +61,8 @@ Also built:
 
 - **Letting someone in** by showing a code for their device to read. Each
   person can have several devices, and a lost one can be removed.
+- **Moving to a new phone or computer**: the old device hands everything
+  over in one file and the new one takes its place.
 - **Backup** to a file opened by five recovery words, with an emergency
   sheet to print.
 - **Import** from other password apps (their CSV lists, 1Password's
