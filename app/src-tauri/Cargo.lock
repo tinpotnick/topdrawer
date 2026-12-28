@@ -4610,7 +4610,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "topdrawer-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "gtk",
  "serde_json",
@@ -4626,7 +4626,7 @@ dependencies = [
 
 [[package]]
 name = "topdrawer-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -4642,7 +4642,7 @@ dependencies = [
 
 [[package]]
 name = "topdrawer-shell"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ciborium",
  "getrandom 0.4.4",
