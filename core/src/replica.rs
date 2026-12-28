@@ -1,7 +1,7 @@
 //! One replica's sync state and the bundle exchange (SPEC.md §5).
 
 use crate::crypto::{self, Entropy, Secret};
-use crate::ids::Blob;
+use crate::ids::{Blob, BlobId};
 use crate::{
     ItemId, LevelVector, Op, OpBody, PersonId, PublicKey, ReplicaId, Signature, SignedOp, SpaceId,
     Stamp, State, Value,
@@ -136,6 +136,12 @@ pub struct Bundle {
     pub ops: Vec<SignedOp>,
     /// Present when a target needs ops the sender no longer holds one by one.
     pub snapshot: Option<Snapshot>,
+    /// Attached files, by their hash (SPEC.md §5.7).
+    #[serde(default)]
+    pub blobs: Vec<(BlobId, Blob)>,
+    /// Attached files the sender knows of and does not hold.
+    #[serde(default)]
+    pub wants: Vec<BlobId>,
 }
 
 /// How far an author's ops have been folded away, and the lamport of the
@@ -229,6 +235,10 @@ pub struct Replica {
     pub(crate) chain_seen: BTreeMap<ReplicaId, u32>,
     /// Someone has been removed since the sending chain was started.
     pub(crate) rekey_due: bool,
+    /// Attached files another member has said it lacks.
+    pub(crate) asked: BTreeSet<BlobId>,
+    /// Attached files this replica has already put in a bundle unasked.
+    pub(crate) offered: BTreeSet<BlobId>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -251,6 +261,10 @@ struct Saved {
     receiving: BTreeMap<ReplicaId, Chain>,
     chain_seen: BTreeMap<ReplicaId, u32>,
     rekey_due: bool,
+    #[serde(default)]
+    asked: BTreeSet<BlobId>,
+    #[serde(default)]
+    offered: BTreeSet<BlobId>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -336,6 +350,8 @@ pub struct Receipt {
     pub removed: Vec<ReplicaId>,
     /// The bundle carried a snapshot, which was taken in.
     pub snapshot: bool,
+    /// Attached files that arrived and were kept.
+    pub files: u64,
 }
 
 impl Receipt {
@@ -392,6 +408,8 @@ impl Replica {
             receiving: BTreeMap::new(),
             chain_seen: BTreeMap::new(),
             rekey_due: false,
+            asked: BTreeSet::new(),
+            offered: BTreeSet::new(),
         }
     }
 
@@ -634,6 +652,20 @@ impl Replica {
         self.author(OpBody::SetType { item, item_type: item_type.into() }, now);
     }
 
+    /// Attach a file to an item. The caller keeps the bytes; `hash` is
+    /// their SHA-256.
+    pub fn attach(&mut self, item: ItemId, hash: BlobId, name: &str, size: u64, mime: &str, now: u64) {
+        // Made here, so it goes with the op that tells of it, once.
+        self.offered.remove(&hash);
+        self.author(OpBody::AddBlobRef { item, hash, name: name.into(), size, mime: mime.into() }, now);
+    }
+
+    /// Take a file off an item.
+    pub fn detach(&mut self, item: ItemId, hash: BlobId, now: u64) {
+        let adds = self.state.item(item).map(|it| it.file_adds(hash)).unwrap_or_default();
+        self.author(OpBody::DelBlobRef { item, hash, adds }, now);
+    }
+
     pub fn del_item(&mut self, item: ItemId, now: u64) {
         let seen = self.have();
         self.author(OpBody::DelItem { item, seen }, now);
@@ -686,6 +718,8 @@ impl Replica {
             chains: self.receiving.iter().map(|(&r, c)| (r, c.generation)).collect(),
             ops,
             snapshot: too_far_behind.then(|| self.snapshot()),
+            blobs: Vec::new(),
+            wants: Vec::new(),
         }
     }
 
@@ -1107,6 +1141,8 @@ impl Replica {
             receiving: self.receiving.clone(),
             chain_seen: self.chain_seen.clone(),
             rekey_due: self.rekey_due,
+            asked: self.asked.clone(),
+            offered: self.offered.clone(),
             backup_key: self.backup_key.clone(),
             last_backup: self.last_backup.clone(),
         })
@@ -1138,6 +1174,8 @@ impl Replica {
         r.receiving = saved.receiving;
         r.chain_seen = saved.chain_seen;
         r.rekey_due = saved.rekey_due;
+        r.asked = saved.asked;
+        r.offered = saved.offered;
         r.backup_key = saved.backup_key;
         r.last_backup = saved.last_backup;
         Some(r)

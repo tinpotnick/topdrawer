@@ -63,6 +63,8 @@ Also built:
   person can have several devices, and a lost one can be removed.
 - **Moving to a new phone or computer**: the old device hands everything
   over in one file and the new one takes its place.
+- **Attached files**: a scan or a photo on any item, up to 10 MB, shared
+  with the space like everything else.
 - **Backup** to a file opened by five recovery words, with an emergency
   sheet to print.
 - **Import** from other password apps (their CSV lists, 1Password's
@@ -72,7 +74,7 @@ Also built:
   A phone unlocks with its fingerprint, face or screen lock; a computer
   with a passphrase.
 
-Not built yet: attachments, passkeys, and iPhone.
+Not built yet: passkeys, and iPhone.
 
 <br clear="right">
 

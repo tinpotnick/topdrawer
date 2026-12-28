@@ -9,6 +9,7 @@ mod backup;
 mod code;
 mod cover;
 mod exchange;
+mod files;
 mod generate;
 mod money;
 mod moving;
@@ -230,7 +231,9 @@ impl<E: Entropy> Shell<E> {
             "item" => {
                 let space = open.space(args)?;
                 let (id, item) = live_item(space, args)?;
-                Ok(item_view(space, id, item, today))
+                let mut view = item_view(space, id, item, today);
+                view["files"] = files::view(store, space, item);
+                Ok(view)
             }
             "reveal" => {
                 let space = open.space(args)?;
@@ -339,6 +342,7 @@ impl<E: Entropy> Shell<E> {
                 let (id, _) = live_item(space, args)?;
                 space.del_item(id, now);
                 open.persist(store, entropy, id_of(args, "space")?)?;
+                store.sweep(open.space(args)?);
                 Ok(Json::Null)
             }
             "move_item" => {
@@ -360,11 +364,19 @@ impl<E: Entropy> Shell<E> {
                         target.set_field(new_id, name, value.clone(), now);
                     }
                 }
+                // Attached files go too, those that have arrived here.
+                for (hash, file) in item.files() {
+                    if let Some(bytes) = store.read_blob(&open.key, from, hash) {
+                        store.write_blob(&open.key, to, hash, &bytes, entropy)?;
+                        target.attach(new_id, hash, &file.name, file.size, &file.mime, now);
+                    }
+                }
                 // The copy is saved before the original is deleted: stopping
                 // half way leaves the item in both spaces, never in neither.
                 open.persist(store, entropy, to)?;
                 open.space_mut(args)?.del_item(id, now);
                 open.persist(store, entropy, from)?;
+                store.sweep(open.space(args)?);
                 Ok(json!(new_id.to_string()))
             }
             "new_space" => {
@@ -404,7 +416,7 @@ impl<E: Entropy> Shell<E> {
             }
             other => match people::call(other, args, now, open, store, entropy) {
                 Some(done) => done,
-                None => match backup::call(other, args, now, open, store, entropy).or_else(|| moving::call(other, args, now, open, store, entropy)) {
+                None => match backup::call(other, args, now, open, store, entropy).or_else(|| moving::call(other, args, now, open, store, entropy)).or_else(|| files::call(other, args, now, open, store, entropy)) {
                     Some(done) => done,
                     None => exchange::call(other, args, now, open, store, entropy)
                         .unwrap_or_else(|| Err(format!("Unknown command \"{other}\"."))),

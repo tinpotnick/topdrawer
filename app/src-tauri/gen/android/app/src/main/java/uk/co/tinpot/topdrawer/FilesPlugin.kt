@@ -24,6 +24,13 @@ class ViewArgs {
 }
 
 @InvokeArg
+class OpenArgs {
+  lateinit var name: String
+  lateinit var mime: String
+  lateinit var data: String
+}
+
+@InvokeArg
 class ShareArgs {
   lateinit var name: String
   lateinit var data: String
@@ -122,6 +129,39 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve(JSObject())
     } catch (e: Exception) {
       invoke.reject("There is no browser on this phone to open the link.")
+    }
+  }
+
+  /// Hand an attached file to whatever app on the phone shows that kind
+  /// of file. It is not locked, so the copy is kept as briefly as one
+  /// that is exported.
+  @Command
+  fun open(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(OpenArgs::class.java)
+      outDir(false).deleteRecursively()
+      outDir(true).deleteRecursively()
+      val dir = outDir(true)
+      dir.mkdirs()
+      val file = File(dir, File(args.name).name)
+      file.writeBytes(Base64.decode(args.data, Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING))
+      val uri = FileProvider.getUriForFile(activity, activity.packageName + ".fileprovider", file)
+      val view = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, args.mime)
+        clipData = ClipData.newRawUri(null, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      Handler(Looper.getMainLooper()).postDelayed({ clean() }, KEEP_PLAIN + 1000)
+      try {
+        activity.startActivity(view)
+      } catch (e: Exception) {
+        file.delete()
+        invoke.reject("No app on this phone opens that kind of file.")
+        return
+      }
+      invoke.resolve(JSObject())
+    } catch (e: Exception) {
+      invoke.reject("The file could not be opened.")
     }
   }
 

@@ -125,6 +125,7 @@ bytes_type!(PersonId, 16, "A person, who may have several devices.");
 bytes_type!(ItemId, 16, "One record (a policy, a login, a note…).");
 bytes_type!(PublicKey, 32, "An Ed25519 or X25519 public key.");
 bytes_type!(Signature, 64, "An Ed25519 signature.");
+bytes_type!(BlobId, 32, "An attached file, named by the SHA-256 of its bytes.");
 
 /// Opaque bytes: an encoded op, a sealed key.
 #[derive(Clone, PartialEq, Eq, Debug)]

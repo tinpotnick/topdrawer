@@ -10,7 +10,9 @@
 //! ```
 //!
 //! The first file is the names this device gives its spaces, sealed under
-//! the same key (kind `TDN1`); the rest are the core's backups (`TDB1`).
+//! the same key (kind `TDN1`); then the core's backups (`TDB1`); then each
+//! attached file, sealed under the same key (kind `TDF1`), with the space
+//! and the file's hash as its bound-in extra.
 //! A single `TDB1` file, such as one handed back by someone who kept it, is
 //! accepted wherever an archive is.
 
@@ -26,6 +28,7 @@ use topdrawer_core::{Entropy, Replica, ReplicaId, SpaceId};
 
 const ARCHIVE: [u8; 4] = *b"TDA1";
 const NAMES: [u8; 4] = *b"TDN1";
+const FILE: [u8; 4] = *b"TDF1";
 const WORDS: usize = 5;
 const WRONG_WORDS: &str = "Those are not the words this backup was made with.";
 const NOT_A_BACKUP: &str = "That is not a Top Drawer backup.";
@@ -156,6 +159,17 @@ fn backup(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut i
     ciborium::into_writer(&names, &mut plain).expect("writing to memory cannot fail");
     let mut parts = vec![vault::seal(NAMES, b"", &key, &plain, entropy)];
     parts.extend(open.profile.spaces.iter().filter_map(|e| files.remove(&e.id)));
+    // What is attached, those files that have arrived here.
+    for entry in &open.profile.spaces {
+        let Some(replica) = open.spaces.get(&entry.id) else { continue };
+        for hash in replica.state().live_blobs() {
+            if let Some(bytes) = store.read_blob(&open.key, entry.id, hash) {
+                let mut extra = entry.id.0.to_vec();
+                extra.extend_from_slice(&hash.0);
+                parts.push(vault::seal(FILE, &extra, &key, &bytes, entropy));
+            }
+        }
+    }
     let mut archive = ARCHIVE.to_vec();
     archive.extend_from_slice(&(parts.len() as u32).to_be_bytes());
     for part in parts {
@@ -163,6 +177,25 @@ fn backup(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut i
         archive.extend_from_slice(&part);
     }
     Ok(json!({ "data": b64_encode(&archive), "spaces": names.len() }))
+}
+
+/// The attached files in an archive.
+fn attached(bytes: &[u8]) -> Vec<&[u8]> {
+    let Some(mut rest) = bytes.strip_prefix(&ARCHIVE) else { return Vec::new() };
+    let mut take = |n: usize| -> Option<&[u8]> {
+        let (head, tail) = rest.split_at_checked(n)?;
+        rest = tail;
+        Some(head)
+    };
+    let mut found = Vec::new();
+    let Some(count) = take(4).and_then(|c| c.try_into().ok()).map(u32::from_be_bytes) else { return found };
+    for _ in 0..count {
+        let Some(part) = take(4).and_then(|l| l.try_into().ok()).map(u32::from_be_bytes).and_then(|len| take(len as usize)) else { break };
+        if vault::is(part, FILE) {
+            found.push(part);
+        }
+    }
+    found
 }
 
 /// The backups in a file, and the sealed names if it is an archive.
@@ -245,6 +278,10 @@ fn restore(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut 
     let names = names(sealed, files[0], &words)?;
     let wanted: Vec<&str> =
         args.get("spaces").and_then(Json::as_array).map(|a| a.iter().filter_map(Json::as_str).collect()).unwrap_or_default();
+    // The key the words give, to open the attached files without working
+    // it out again for each.
+    let key = sealed.and_then(|s| vault::open_with_passphrase(s, NAMES, &words).ok()).map(|(_, key)| key);
+    let attached = attached(&bytes);
     let mut made = Vec::new();
     for f in files {
         let Some(old) = info(f).map(|i| i.space.to_string()) else { continue };
@@ -271,6 +308,19 @@ fn restore(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut 
         }
         let id = replica.space();
         store.save_space(&open.key, &replica, entropy)?;
+        if let (Some(key), Ok(was)) = (&key, old.parse::<SpaceId>()) {
+            let live = replica.state().live_blobs();
+            for part in &attached {
+                let Ok(extra) = vault::extra(part, FILE) else { continue };
+                let Some(hash) = extra.strip_prefix(&was.0[..]).and_then(|h| <[u8; 32]>::try_from(h).ok()).map(topdrawer_core::BlobId) else { continue };
+                if !live.contains(&hash) {
+                    continue;
+                }
+                if let Ok(file) = vault::open(part, FILE, key) {
+                    store.write_blob(&open.key, id, hash, &file, entropy)?;
+                }
+            }
+        }
         open.spaces.insert(id, replica);
         open.profile.spaces.push(SpaceEntry { id, name, sent: 0, owed_files: 0, owed_changes: 0 });
         made.push(id.to_string());

@@ -100,6 +100,8 @@ const ICONS = {
   login: '<circle cx="8" cy="14" r="4"/><path d="M11 11l9-9M16 6l3 3M14 8l2 2"/>',
   identity: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="11" r="2"/><path d="M6 16c.6-1.5 1.7-2 3-2s2.4.5 3 2M15 10h3M15 14h3"/>',
   note: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 16h5"/>',
+  document: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/>',
+  picture: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.5"/><path d="M4 17l5-4 4 3 3-2 4 3"/>',
   other: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h4"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 018 0v3"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
@@ -1348,9 +1350,11 @@ async function takeIn(data, fromDownloads = null) {
       : `Nothing new from ${whoFrom(got.from)}.`,
     ...got.removed.map((r) => (r.you ? 'This device has been removed from the space.' : `${r.person} (${r.device}) has been removed from the space.`)),
     got.waiting > 0 && `${count(got.waiting, 'change')} cannot be used until an earlier file arrives.`,
+    got.files > 0 && `${count(got.files, 'attached file')} came with it.`,
+    got.files_missing > 0 && `${count(got.files_missing, 'attached file')} ${got.files_missing === 1 ? 'is' : 'are'} still to come. Send a file back, and the next one from ${whoFrom(got.from)} will bring ${got.files_missing === 1 ? 'it' : 'them'}.`,
   ];
   const space = overview.spaces.find((s) => s.id === got.space);
-  const reply = space && space.member && space.devices > 1 && got.changes > 0;
+  const reply = space && space.member && space.devices > 1 && (got.changes > 0 || got.files_missing > 0);
   sheet(got.name, lines.filter(Boolean).map((l) => h('p', null, l)), binButton(fromDownloads),
     h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'),
     reply && h('button.btn.wide.quiet', { onclick: () => { closeSheet(); sendChanges(space); } }, 'Send a file back, so they know it arrived'));
@@ -2290,6 +2294,8 @@ async function showItem({ space, item: id }) {
           h('button.link', { onclick: () => addAccount(space, item) }, 'Add sign-in details'),
           h('button.link', { onclick: () => pickAccount(space, item) }, 'Use one already here')));
 
+  const files = filesSection(space, id, item);
+
   const previous = item.previous.length > 0 && h('section.section', null,
     h('h2', null, keep ? 'Before' : 'Previous years'),
     h('div.card', null, item.previous.map((term) => h('div.write', null,
@@ -2319,9 +2325,175 @@ async function showItem({ space, item: id }) {
     answer,
     rows.length > 0 ? h('div.vals', null, rows) : h('div.empty.section', null, 'Nothing else recorded.'),
     account,
+    files,
     usedBy,
     previous,
     h('footer.dock', null, h('button.btn.primary', { onclick: () => go('edit', at) }, icon('edit', 20), 'Edit')));
+}
+
+// ---- files attached to an item (SPEC.md §19) --------------------------------
+
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+// A picture larger than this, in bytes or on its longer side, is made
+// smaller before it is attached: a page stays readable and the files that
+// pass between devices stay small.
+const SHRINK_OVER_BYTES = 1024 * 1024;
+const LONGEST_SIDE = 2400;
+const PICTURE_QUALITY = 0.85;
+
+function showSize(bytes) {
+  if (bytes < 1024) return `${bytes} bytes`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/// Draw a picture no larger than `LONGEST_SIDE` and give it back as a JPEG.
+function drawSmaller(source, width, height) {
+  const scale = Math.min(1, LONGEST_SIDE / Math.max(width, height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const ctx = canvas.getContext('2d');
+  // A see-through picture would otherwise come out black.
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', PICTURE_QUALITY));
+}
+
+/// A chosen file, ready to attach: a large picture is made smaller first.
+async function readyFile(file) {
+  let name = file.name || 'file';
+  let blob = file;
+  let was = null;
+  if (['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    try {
+      const picture = await createImageBitmap(file);
+      if (file.size > SHRINK_OVER_BYTES || Math.max(picture.width, picture.height) > LONGEST_SIDE) {
+        const smaller = await drawSmaller(picture, picture.width, picture.height);
+        if (smaller && smaller.size < file.size) {
+          was = file.size;
+          blob = smaller;
+          name = `${name.replace(/\.[^.]*$/, '')}.jpg`;
+        }
+      }
+      picture.close?.();
+    } catch { /* not a picture the device can read: attached as it is */ }
+  }
+  if (blob.size > MAX_FILE_BYTES) throw `That file is ${showSize(blob.size)}. The most Top Drawer will attach is 10 MB.`;
+  return { name, mime: blob.type || file.type || 'application/octet-stream', bytes: new Uint8Array(await blob.arrayBuffer()), was };
+}
+
+async function attachFile(space, item, file) {
+  const ready = await readyFile(file);
+  await call('attach', { space, item, name: ready.name, mime: ready.mime, data: toB64(ready.bytes) });
+  toast(ready.was ? `Attached. The picture was made smaller: ${showSize(ready.was)} to ${showSize(ready.bytes.length)}.` : 'Attached');
+  render();
+}
+
+/// Take a photo with the camera, without it going to the phone's gallery.
+/// Gives a JPEG file, or null if the person gave up.
+function takePhoto() {
+  return new Promise((resolve) => {
+    let stream = null;
+    let done = false;
+    const video = h('video.scan', { autoplay: true, muted: true, playsInline: true });
+    const status = h('p.soft.small', null, 'Starting the camera.');
+    const finish = (file) => {
+      if (done) return;
+      done = true;
+      clearInterval(watch);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      if (box.isConnected) closeSheet();
+      resolve(file);
+    };
+    const snap = h('button.btn.primary.wide', { disabled: true, onclick: async () => {
+      if (!video.videoWidth) return;
+      const blob = await drawSmaller(video, video.videoWidth, video.videoHeight);
+      if (!blob) { status.textContent = 'The photo could not be taken.'; return; }
+      finish(new File([blob], `photo-${stamp()}.jpg`, { type: 'image/jpeg' }));
+    } }, 'Take the photo');
+    const box = sheet('Take a photo', video, status, snap,
+      h('button.btn.wide.quiet', { onclick: () => finish(null) }, 'Cancel'));
+    // Also stops the camera if the sheet is closed some other way.
+    const watch = setInterval(() => { if (!box.isConnected) finish(null); }, 300);
+    const noCamera = () => {
+      video.remove();
+      status.textContent = 'The camera cannot be used here. Take the photo another way and attach it as a file.';
+    };
+    if (!navigator.mediaDevices?.getUserMedia) return noCamera();
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false }).then((s) => {
+      if (done) return s.getTracks().forEach((t) => t.stop());
+      stream = s;
+      video.srcObject = s;
+      status.textContent = 'Fill the picture with the page, in good light. It is kept only in Top Drawer.';
+      snap.disabled = false;
+    }, noCamera);
+  });
+}
+
+function filesSection(space, id, item) {
+  const at = { space, item: id };
+  const attachWith = (get) => async () => {
+    try {
+      const file = await get();
+      if (file) await attachFile(space, id, file);
+    } catch (err) {
+      sheet('That could not be attached', h('p', null, String(err)), h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
+    }
+  };
+  const choose = () => new Promise((resolve) => {
+    const picker = h('input', { type: 'file' });
+    picker.addEventListener('change', () => resolve(picker.files[0] || null));
+    picker.addEventListener('cancel', () => resolve(null));
+    picker.click();
+  });
+  const open = async (f) => {
+    try {
+      if (!f.here) {
+        sheet(f.name,
+          h('p', null, 'This file has not arrived on this device yet.'),
+          h('p.soft.small', null, 'It comes with a file from someone who has it. Send them a file first, so their device knows to include it, then open the one they send back.'),
+          h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
+        return;
+      }
+      if (f.picture) {
+        const got = await call('attached', { ...at, file: f.id });
+        // Shown here, and nowhere else: the picture is not written anywhere.
+        const standard = got.data.replace(/-/g, '+').replace(/_/g, '/');
+        sheet(f.name,
+          h('img.attached', { src: `data:${got.mime};base64,${standard}`, alt: f.name }),
+          h('button.btn.wide', { onclick: async () => {
+            try { const said = await sendFile(got.name, got.data, true); if (said) toast(said); } catch (err) { toast(String(err)); }
+          } }, icon('send', 18), 'Save or send a copy'),
+          h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
+        return;
+      }
+      if (tauri) await platform('open_attached', { ...at, file: f.id });
+      else {
+        const got = await call('attached', { ...at, file: f.id });
+        await sendFile(got.name, got.data, true);
+      }
+    } catch (err) {
+      toast(String(err));
+    }
+  };
+  const remove = (f) => confirmSheet(`Remove “${f.name}”?`,
+    'It goes from this item on every device in this space the next time they sync.', 'Remove',
+    async () => { await call('detach', { ...at, file: f.id }); toast('Removed'); render(); });
+
+  return h('section.section.files', null,
+    h('h2', null, 'Files'),
+    item.files.length > 0 && h('div.card', null, item.files.map((f) => h('div.row', null, glyph(f.picture ? 'picture' : 'document'),
+      h('span.text', null, h('div.title', null, f.name),
+        h('div.sub.wrap', null, f.here ? showSize(f.size) : `${showSize(f.size)} · Not on this device yet`)),
+      h('button.link', { 'aria-label': `Open ${f.name}`, onclick: () => open(f) }, 'Open'),
+      !item.closed && h('button.link.danger', { 'aria-label': `Remove ${f.name}`, onclick: () => remove(f) }, 'Remove')))),
+    !item.closed && h('div.pair', null,
+      h('button.link', { onclick: attachWith(choose) }, 'Attach a file'),
+      h('button.link', { onclick: attachWith(takePhoto) }, 'Take a photo')),
+    item.files.some((f) => !f.picture) && h('p.soft.small', null,
+      'Pictures are shown inside Top Drawer. Any other file is opened by another app, which is given an unlocked copy for ten minutes.'));
 }
 
 /// What a field holds, in words: a date in the local style, a choice by its label.

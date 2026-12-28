@@ -1,5 +1,5 @@
 use crate::ids::Blob;
-use crate::{ItemId, LevelVector, PersonId, PublicKey, ReplicaId, Signature, SpaceId};
+use crate::{BlobId, ItemId, LevelVector, PersonId, PublicKey, ReplicaId, Signature, SpaceId};
 use serde::{Deserialize, Serialize};
 
 /// Orders writes: higher lamport wins, replica id breaks ties.
@@ -65,6 +65,12 @@ pub enum OpBody {
     /// Delete an item. `seen` is everything the author held at the time, so
     /// an edit they had not seen brings the item back.
     DelItem { item: ItemId, seen: LevelVector },
+    /// Attach a file to an item. The bytes travel apart from the op
+    /// (SPEC.md §5.7); `hash` says which they are.
+    AddBlobRef { item: ItemId, hash: BlobId, name: String, size: u64, mime: String },
+    /// Take a file off an item. `adds` are the attaching ops the author
+    /// could see: one made without sight of this keeps the file attached.
+    DelBlobRef { item: ItemId, hash: BlobId, adds: Vec<Stamp> },
     /// The founder's first op. Self-certifying: the space id is a hash of
     /// `sign_key` and `nonce`, so anyone who knows the space id can check it.
     Genesis { sign_key: PublicKey, box_key: PublicKey, nonce: [u8; 16], person: PersonId, name: String, device: String },

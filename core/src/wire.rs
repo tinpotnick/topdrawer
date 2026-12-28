@@ -31,7 +31,8 @@
 
 use crate::crypto::{self, Entropy, Secret};
 use crate::replica::{from_cbor, to_cbor, Chain};
-use crate::{Bundle, Card, Invite, Joining, ReceiveError, Receipt, Replica, ReplicaId, SpaceId};
+use crate::ids::Blob;
+use crate::{BlobId, Bundle, Card, Invite, Joining, Op, OpBody, ReceiveError, Receipt, Replica, ReplicaId, SpaceId};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -119,7 +120,7 @@ impl Joining {
             return Err(NotThisWelcome);
         }
         let plain = crypto::unseal(&self.pairing, header, sealed).map_err(|_| Forged)?;
-        miniz_oxide::inflate::decompress_to_vec_with_limit(&plain, MAX_BODY).map_err(|_| Forged)
+        miniz_oxide::inflate::decompress_to_vec_with_limit(&plain, MAX_MOVE).map_err(|_| Forged)
     }
 }
 const TEXT_PREFIX: &str = "topdrawer:1:";
@@ -131,6 +132,32 @@ pub const REKEY_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// How many missed bundles a receiver will step over to catch up.
 pub const MAX_SKIP: u32 = 10_000;
 const MAX_BODY: usize = 64 * 1024 * 1024;
+/// A move file holds every attached file on the device.
+const MAX_MOVE: usize = 1024 * 1024 * 1024;
+/// The most attached-file bytes put in one bundle. What does not fit is
+/// asked for by the receiver and goes in a later one (SPEC.md §5.7).
+pub const BLOB_BUDGET: usize = 24 * 1024 * 1024;
+
+/// Where attached files are kept. The core holds only their hashes; the
+/// bytes are the caller's to store.
+pub trait Blobs {
+    fn has(&self, id: &BlobId) -> bool;
+    fn get(&self, id: &BlobId) -> Option<Vec<u8>>;
+    fn put(&mut self, id: BlobId, bytes: &[u8]);
+}
+
+/// For a caller with no attached files: none are sent, asked for or kept.
+pub struct NoBlobs;
+
+impl Blobs for NoBlobs {
+    fn has(&self, _: &BlobId) -> bool {
+        true
+    }
+    fn get(&self, _: &BlobId) -> Option<Vec<u8>> {
+        None
+    }
+    fn put(&mut self, _: BlobId, _: &[u8]) {}
+}
 
 fn space_hint(space: &SpaceId) -> [u8; 8] {
     crypto::sha256(&[b"topdrawer/v1/space-hint\0", &space.0])[..8].try_into().expect("8 of 32")
@@ -232,6 +259,19 @@ impl Replica {
     /// This moves the key chain forward. Save the replica before letting the
     /// bytes out of the door: a key must never be used for two bundles.
     pub fn seal(&mut self, targets: Option<&BTreeSet<ReplicaId>>, now: u64, entropy: &mut impl Entropy) -> Vec<u8> {
+        self.seal_with(targets, now, entropy, &NoBlobs)
+    }
+
+    /// [`Replica::seal`], with the attached files that should go too: each
+    /// once with the op that attached it, and again whenever a member says
+    /// it lacks it.
+    pub fn seal_with(
+        &mut self,
+        targets: Option<&BTreeSet<ReplicaId>>,
+        now: u64,
+        entropy: &mut impl Entropy,
+        blobs: &dyn Blobs,
+    ) -> Vec<u8> {
         let me = self.me;
         let worn = self.sending.as_ref().is_some_and(|c| {
             c.counter >= REKEY_BUNDLES || now.saturating_sub(c.started) >= REKEY_MS
@@ -277,7 +317,27 @@ impl Replica {
             header.extend_from_slice(sealed);
         }
 
-        let body = to_cbor(&self.bundle(targets, now));
+        let mut bundle = self.bundle(targets, now);
+        let live = self.state.live_blobs();
+        let mut going: Vec<BlobId> = self.asked.iter().filter(|id| live.contains(id)).copied().collect();
+        for signed in &bundle.ops {
+            if let Some(Op { body: OpBody::AddBlobRef { hash, .. }, .. }) = from_cbor(&signed.bytes.0) {
+                if live.contains(&hash) && !self.offered.contains(&hash) && !going.contains(&hash) {
+                    going.push(hash);
+                }
+            }
+        }
+        let mut room = BLOB_BUDGET;
+        for id in going {
+            let Some(bytes) = blobs.get(&id).filter(|b| b.len() <= room) else { continue };
+            room -= bytes.len();
+            self.offered.insert(id);
+            self.asked.remove(&id);
+            bundle.blobs.push((id, Blob(bytes)));
+        }
+        self.asked.retain(|id| live.contains(id));
+        bundle.wants = live.iter().filter(|id| !blobs.has(id)).copied().collect();
+        let body = to_cbor(&bundle);
         let sig = crypto::sign(&self.sign, BUNDLE_DOMAIN, &[&header, &body]);
         let mut plain = Vec::with_capacity(64 + body.len() / 2);
         plain.extend_from_slice(&sig);
@@ -307,6 +367,11 @@ impl Replica {
 
     /// Open a bundle file and merge it. All or nothing.
     pub fn open(&mut self, bytes: &[u8]) -> Result<Receipt, ReceiveError> {
+        self.open_with(bytes, &mut NoBlobs)
+    }
+
+    /// [`Replica::open`], keeping the attached files the bundle carries.
+    pub fn open_with(&mut self, bytes: &[u8], blobs: &mut dyn Blobs) -> Result<Receipt, ReceiveError> {
         use ReceiveError::*;
         let h = parse(bytes)?;
         if h.hint != space_hint(&self.space) {
@@ -321,20 +386,25 @@ impl Replica {
             // if what it carries shows the sender was let in and the file
             // is signed with the key it was let in under.
             let mut trial = self.clone();
-            let receipt = trial.open_parsed(&h, None).map_err(|_| UnknownSender(h.sender))?;
+            let receipt = trial.open_parsed(&h, None, blobs).map_err(|_| UnknownSender(h.sender))?;
             *self = trial;
             return Ok(receipt);
         };
         // Whatever goes wrong with a removed device's bundle, that it was
         // removed is the reason worth giving.
         let removed = self.sender_key(h.sender).is_err();
-        self.open_parsed(&h, Some(sign_key)).map_err(|e| if removed { Removed(h.sender) } else { e })
+        self.open_parsed(&h, Some(sign_key), blobs).map_err(|e| if removed { Removed(h.sender) } else { e })
     }
 
     /// `sign_key` is the sender's, when this replica knows the sender. With
     /// `None` the signature is checked after merging, against the key the
     /// merged ops give the sender: the caller must be working on a copy.
-    fn open_parsed(&mut self, h: &Header<'_>, sign_key: Option<crate::PublicKey>) -> Result<Receipt, ReceiveError> {
+    fn open_parsed(
+        &mut self,
+        h: &Header<'_>,
+        sign_key: Option<crate::PublicKey>,
+        blobs: &mut dyn Blobs,
+    ) -> Result<Receipt, ReceiveError> {
         use ReceiveError::*;
         let me = self.me;
 
@@ -379,7 +449,7 @@ impl Replica {
             return Err(Forged);
         }
 
-        let receipt = self.receive(&bundle)?;
+        let mut receipt = self.receive(&bundle)?;
         if sign_key.is_none() {
             let key = self.sender_key(h.sender)?;
             crypto::verify(&key.0, BUNDLE_DOMAIN, &[h.raw, &body], &sig).map_err(|_| Forged)?;
@@ -389,6 +459,17 @@ impl Replica {
             h.sender,
             Chain { generation: h.generation, counter: h.counter + 1, key: crypto::next_chain(&key), started },
         );
+        // Attached files: kept only if something here refers to them and
+        // the bytes are what the hash says. What the sender lacks is noted,
+        // to go in the next bundle made here.
+        let live = self.state.live_blobs();
+        for (id, bytes) in &bundle.blobs {
+            if live.contains(id) && !blobs.has(id) && crypto::sha256(&[&bytes.0]) == id.0 {
+                blobs.put(*id, &bytes.0);
+                receipt.files += 1;
+            }
+        }
+        self.asked.extend(bundle.wants.iter().filter(|id| live.contains(id)));
         Ok(receipt)
     }
 }
