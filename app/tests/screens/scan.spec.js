@@ -40,7 +40,7 @@ const photo = async (page, withPage = true) => Buffer.from(await page.evaluate(a
 
 /// There is no camera here, so the picture is chosen instead.
 const give = async (page, buffer) => {
-  await expect(page.locator('.sheet')).toContainText('The camera cannot be used here');
+  await expect(page.locator('.camera')).toContainText('The camera cannot be used here');
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('text=Use a picture from this device')]);
   await chooser.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer });
   await page.waitForSelector('.crop');
@@ -121,7 +121,7 @@ test('several are taken in one go, and where no page is found it starts as a pla
 
   // The second picture has no page to find: the corners start at the
   // picture's own, and can be moved with the keyboard as well as dragged.
-  await expect(page.locator('.sheet h2')).toHaveText('Picture 2');
+  await expect(page.locator('.camera h2')).toHaveText('Picture 2');
   await give(page, await photo(page, false));
   await expect(page.locator('.sheet')).toContainText('No page was found');
   expect(await corners(page)).toEqual([[0, 0], [1, 0], [1, 1], [0, 1]]);
@@ -171,7 +171,18 @@ test('the page is outlined in what the camera sees, before the picture is taken'
   await mine.add(space, 'note', { title: 'Passport' });
   // A camera that sees the made-up page on its table.
   await page.addInitScript(([corners, [w, h]]) => {
-    navigator.mediaDevices.getUserMedia = async () => {
+    // A phone with two back cameras: asked for "the back camera" it hands
+    // over the wide one, which has no light. The main one has.
+    window.opened = [];
+    navigator.mediaDevices.enumerateDevices = async () => [
+      { kind: 'videoinput', label: 'camera 2, facing back', deviceId: 'wide' },
+      { kind: 'videoinput', label: 'camera 1, facing front', deviceId: 'front' },
+      { kind: 'videoinput', label: 'camera 0, facing back', deviceId: 'main' },
+    ];
+    navigator.mediaDevices.getUserMedia = async (asked) => {
+      const which = asked.video.deviceId?.exact || 'wide';
+      window.opened.push(which);
+      const light = which === 'main';
       const canvas = document.createElement('canvas');
       canvas.width = w;
       canvas.height = h;
@@ -187,14 +198,39 @@ test('the page is outlined in what the camera sees, before the picture is taken'
       };
       paint();
       setInterval(paint, 100);
-      return canvas.captureStream(10);
+      const stream = canvas.captureStream(10);
+      const track = stream.getVideoTracks()[0];
+      track.getSettings = () => ({ deviceId: which });
+      if (light) {
+        window.lightWas = [];
+        track.getCapabilities = () => ({ torch: true });
+        track.applyConstraints = async (c) => { window.lightWas.push(c.advanced[0].torch); };
+      }
+      return stream;
     };
   }, [PAGE, SIZE]);
   await signIn(page, mine, 'Bob', 'Phone');
   await page.click('.row:has(.title:text-is("Passport"))');
   await page.click('text=Use the camera');
 
-  await expect(page.locator('.sheet')).toContainText('Page found');
+  await expect(page.locator('.camera-status')).toHaveText('Page found');
+
+  // The camera with the light was found and is the one in use.
+  expect(await page.evaluate(() => window.opened)).toEqual(['wide', 'main']);
+  // The light starts off, and is switched from here.
+  await page.click('button[aria-label="Turn the light on"]');
+  await expect(page.locator('.camera-side.on')).toHaveText('Light');
+  await page.click('button[aria-label="Turn the light off"]');
+  await expect(page.locator('button[aria-label="Turn the light on"]')).toBeVisible();
+
+  // Laid out as a camera: the button that takes the picture is on screen
+  // without scrolling, below what the camera sees.
+  const [shutter, seen, screen] = [await page.locator('.shutter').boundingBox(), await page.locator('video.live').boundingBox(), page.viewportSize()];
+  expect(shutter.y + shutter.height).toBeLessThanOrEqual(screen.height);
+  expect(seen.y + seen.height).toBeLessThanOrEqual(shutter.y);
+  expect(seen.height).toBeGreaterThan(screen.height * 0.3);
+  expect(await page.evaluate(() => document.querySelector('.camera').scrollHeight <= window.innerHeight)).toBe(true);
+  expect(await page.evaluate(() => window.lightWas)).toEqual([true, false]);
   const points = (await page.locator('.live-frame polygon').getAttribute('points')).split(' ').map((p) => p.split(',').map(Number));
   PAGE.forEach(([x, y], i) => {
     expect(Math.abs(points[i][0] - (x / SIZE[0]) * 100)).toBeLessThan(2);
@@ -202,7 +238,13 @@ test('the page is outlined in what the camera sees, before the picture is taken'
   });
 
   // The picture taken is the one that was outlined.
-  await page.click('button:has-text("Take the picture")');
+  await page.click('button[aria-label="Take the picture"]');
+  await page.waitForSelector('.crop');
+  // Next time it goes straight to the camera it settled on.
+  await page.click('button:has-text("Take it again")');
+  await expect(page.locator('.camera-status')).toHaveText('Page found');
+  expect(await page.evaluate(() => window.opened)).toEqual(['wide', 'main', 'main']);
+  await page.click('button[aria-label="Take the picture"]');
   await page.waitForSelector('.crop');
   const found = await corners(page);
   PAGE.forEach(([x, y], i) => {
@@ -226,4 +268,26 @@ test('a picture with no page in it is attached as a photo, in one press', async 
   const [w, h] = await page.locator('img.attached').evaluate(async (img) => { await img.decode(); return [img.naturalWidth, img.naturalHeight]; });
   expect(Math.abs(w / h - SIZE[0] / SIZE[1])).toBeLessThan(0.01);
   for (const part of await colourAt(page, 0.5, 0.5)) expect(part).toBeLessThan(90);
+});
+
+test('a camera with no light of its own offers none', async ({ page, device }) => {
+  const mine = await device();
+  const space = await mine.setUp('Bob', 'Phone');
+  await mine.add(space, 'note', { title: 'Passport' });
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 640;
+      canvas.height = 480;
+      const ctx = canvas.getContext('2d');
+      setInterval(() => { ctx.fillStyle = '#3a3530'; ctx.fillRect(0, 0, 640, 480); }, 100);
+      return canvas.captureStream(10);
+    };
+  });
+  await signIn(page, mine, 'Bob', 'Phone');
+  await page.click('.row:has(.title:text-is("Passport"))');
+  await page.click('text=Use the camera');
+  await expect(page.locator('button[aria-label="Take the picture"]')).toBeEnabled();
+  await page.waitForTimeout(1000);
+  await expect(page.locator('button[aria-label^="Turn the light"]')).toBeHidden();
 });

@@ -127,6 +127,8 @@ const ICONS = {
   edit: '<path d="M4 20l1-4.500L15.500 5a2.100 2.100 0 013 0l.500.500a2.100 2.100 0 010 3L8.500 19z"/><path d="M13.500 7l3.500 3.500"/>',
   search: '<circle cx="11" cy="11" r="6.500"/><path d="M20 20l-4.200-4.200"/>',
   move: '<path d="M4 12h15M13 6l6 6-6 6"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  light: '<path d="M13 3L5 13.500h6L10 21l8-10.500h-6z"/>',
   bin: '<path d="M5 7h14M10 7V4.500h4V7M7 7l.800 12.500h8.400L17 7M10 11v5M14 11v5"/>',
 };
 
@@ -411,6 +413,12 @@ function sheet(title, ...content) {
   const box = h('div.sheet', { role: wide ? 'region' : 'dialog', 'aria-modal': wide ? null : 'true', 'aria-label': title, tabIndex: -1 },
     wide ? h('header.bar', null, h('button.icon-btn', { 'aria-label': 'Back', onclick: closeSheet }, icon('back'))) : h('div.grab'),
     h('h2', null, title), ...content);
+  return over(box);
+}
+
+/// Put a panel in the layer over what is on screen.
+function over(box) {
+  const wide = isWide();
   // A panel opened from "This device" still belongs to it; any other does not.
   const fromMenu = layer.dataset.menu && layer.contains(document.activeElement);
   if (layer.dataset.menu && !fromMenu) {
@@ -2416,32 +2424,78 @@ function chooseFile(accept) {
   });
 }
 
+/// The camera to take pictures with, once it has been worked out.
+let bestCamera = null;
+
+/// Open the back camera. A phone with several may hand over a wide or a
+/// zoom lens that has no light; the main one has, and is the better lens
+/// for a page, so the one with a light is looked for and remembered.
+async function openCamera() {
+  const open = (which) => navigator.mediaDevices.getUserMedia({ video: { ...which, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false });
+  const close = (s) => s.getTracks().forEach((t) => t.stop());
+  const idOf = (s) => s.getVideoTracks()[0]?.getSettings?.().deviceId;
+  const hasLight = async (s) => {
+    // Some phones only say so a moment after the camera starts.
+    for (let tries = 0; tries < 4; tries++) {
+      if (s.getVideoTracks()[0]?.getCapabilities?.().torch) return true;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    return false;
+  };
+  if (bestCamera) {
+    try { return await open({ deviceId: { exact: bestCamera } }); } catch { bestCamera = null; }
+  }
+  let stream = await open({ facingMode: 'environment' });
+  const first = idOf(stream);
+  if (!(await hasLight(stream))) {
+    let others = [];
+    try {
+      others = (await navigator.mediaDevices.enumerateDevices())
+        .filter((d) => d.kind === 'videoinput' && /back|rear|environment/i.test(d.label) && d.deviceId !== first)
+        .sort((a, b) => a.label.localeCompare(b.label));
+    } catch { /* then the first one will do */ }
+    if (others.length) {
+      // Only one camera can be open at a time.
+      close(stream);
+      stream = null;
+      for (const d of others) {
+        try {
+          const tried = await open({ deviceId: { exact: d.deviceId } });
+          if (await hasLight(tried)) { stream = tried; break; }
+          close(tried);
+        } catch { /* try the next */ }
+      }
+      if (!stream) stream = first ? await open({ deviceId: { exact: first } }) : await open({ facingMode: 'environment' });
+    }
+  }
+  bestCamera = idOf(stream) || null;
+  return stream;
+}
+
 /// Take a picture with the camera, without it going to the phone's
-/// gallery. Gives it as a canvas, as large as the camera made it, or null
-/// if the person gave up. With `orChoose`, a picture already on the device
-/// can be used instead. With `live`, the page is looked for in what the
-/// camera sees and outlined as it moves (SPEC.md §19.1).
-function camera(title, hint, orChoose, live) {
+/// gallery. Laid out as a camera is: what it sees fills the screen, with
+/// one round button to take the picture, the light on one side and the
+/// device's own pictures on the other. The page is looked for in what the
+/// camera sees and outlined as it moves (SPEC.md §19.1). Gives the
+/// picture as a canvas, as large as the camera made it, or null if the
+/// person gave up.
+function camera(title, hint) {
   return new Promise((resolve) => {
     let stream = null;
     let done = false;
-    const video = h('video.scan', { autoplay: true, muted: true, playsInline: true });
-    const status = h('p.soft.small', null, 'Starting the camera.');
-    let shape = null;
-    let view = video;
-    if (live) {
-      const outline = document.createElementNS(SVG, 'svg');
-      outline.setAttribute('class', 'crop-outline');
-      outline.setAttribute('viewBox', '0 0 100 100');
-      outline.setAttribute('preserveAspectRatio', 'none');
-      shape = document.createElementNS(SVG, 'polygon');
-      outline.append(shape);
-      video.className = 'live';
-      view = h('div.live-frame', null, video, outline);
-    }
-    // Several times a second: where is the page now?
-    // It paces itself: a slow device looks less often, so that looking
-    // never takes more than about a fifth of its time.
+    const video = h('video.live', { autoplay: true, muted: true, playsInline: true });
+    const status = h('p.camera-status', { role: 'status' }, 'Starting the camera.');
+    const outline = document.createElementNS(SVG, 'svg');
+    outline.setAttribute('class', 'crop-outline');
+    outline.setAttribute('viewBox', '0 0 100 100');
+    outline.setAttribute('preserveAspectRatio', 'none');
+    const shape = document.createElementNS(SVG, 'polygon');
+    outline.append(shape);
+    const view = h('div.camera-view', null, h('div.live-frame', null, video, outline));
+
+    // Several times a second: where is the page now? It paces itself: a
+    // slow device looks less often, so that looking never takes more than
+    // about a fifth of its time.
     let missed = 0;
     let looking = null;
     const look = () => {
@@ -2456,14 +2510,14 @@ function camera(title, hint, orChoose, live) {
       if (page) {
         missed = 0;
         shape.setAttribute('points', page.map((c) => `${(c.x / video.videoWidth) * 100},${(c.y / video.videoHeight) * 100}`).join(' '));
-        status.textContent = 'Page found. Take the picture when all of it is inside the line.';
+        status.textContent = 'Page found';
       } else if (++missed > 3) {
         // A few misses in a row, so the line does not flicker.
         shape.removeAttribute('points');
         status.textContent = hint;
       }
     };
-    if (live) looking = setTimeout(look, 200);
+    looking = setTimeout(look, 200);
     const finish = (picture) => {
       if (done) return;
       done = true;
@@ -2473,11 +2527,11 @@ function camera(title, hint, orChoose, live) {
       if (box.isConnected) closeSheet();
       resolve(picture);
     };
-    const snap = h('button.btn.primary.wide', { disabled: true, onclick: () => {
+    const snap = h('button.shutter', { type: 'button', disabled: true, 'aria-label': 'Take the picture', onclick: () => {
       if (!video.videoWidth) return;
       finish(asCanvas(video, video.videoWidth, video.videoHeight));
-    } }, 'Take the picture');
-    const choose = orChoose && h('button.btn.wide', { onclick: async () => {
+    } });
+    const pick = async () => {
       const file = await chooseFile('image/*');
       if (!file) return;
       try {
@@ -2486,25 +2540,54 @@ function camera(title, hint, orChoose, live) {
       } catch {
         status.textContent = 'That is not a picture this device can read.';
       }
-    } }, 'Use a picture from this device');
-    const box = sheet(title, view, status, snap, choose,
-      h('button.btn.wide.quiet', { onclick: () => finish(null) }, 'Cancel'));
-    // Also stops the camera if the sheet is closed some other way.
+    };
+    const choose = h('button.camera-side', { type: 'button', 'aria-label': 'Use a picture from this device', onclick: pick }, icon('picture', 26), h('span', null, 'Pictures'));
+    // The device's own light, where it lets the app switch it: steady, so
+    // that glare on a shiny page is seen before the picture is taken.
+    let lit = false;
+    const light = h('button.camera-side', { type: 'button', 'aria-label': 'Turn the light on', onclick: async () => {
+      const track = stream?.getVideoTracks()[0];
+      if (!track) return;
+      try {
+        await track.applyConstraints({ advanced: [{ torch: !lit }] });
+        lit = !lit;
+        light.classList.toggle('on', lit);
+        light.setAttribute('aria-label', lit ? 'Turn the light off' : 'Turn the light on');
+      } catch {
+        light.classList.add('none');
+      }
+    } }, icon('light', 26), h('span', null, 'Light'));
+    // Kept in its place when there is no light, so the round button stays
+    // in the middle.
+    light.classList.add('none');
+    const offerLight = () => {
+      if (done || !stream) return;
+      if (stream.getVideoTracks()[0]?.getCapabilities?.().torch) light.classList.remove('none');
+    };
+    const bar = h('div.camera-bar', null, light, snap, choose);
+    const box = over(h('div.camera', { role: 'dialog', 'aria-modal': isWide() ? null : 'true', 'aria-label': title, tabIndex: -1 },
+      h('div.camera-top', null,
+        h('button.icon-btn', { type: 'button', 'aria-label': 'Close the camera', onclick: () => finish(null) }, icon('close')),
+        h('h2', null, title)),
+      view, status, bar));
+    // Also stops the camera if this is closed some other way.
     const watch = setInterval(() => { if (!box.isConnected) finish(null); }, 300);
     const noCamera = () => {
-      view.remove();
-      snap.remove();
-      status.textContent = orChoose
-        ? 'The camera cannot be used here. A picture already on this device can be used instead.'
-        : 'The camera cannot be used here. Take the photo another way and attach it as a file.';
+      clearTimeout(looking);
+      view.replaceChildren(h('p', null, 'The camera cannot be used here. A picture already on this device can be used instead.'));
+      status.textContent = '';
+      bar.replaceChildren(h('button.btn.primary.wide', { type: 'button', onclick: pick }, 'Use a picture from this device'));
     };
     if (!navigator.mediaDevices?.getUserMedia) return noCamera();
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false }).then((s) => {
+    openCamera().then((s) => {
       if (done) return s.getTracks().forEach((t) => t.stop());
       stream = s;
       video.srcObject = s;
       status.textContent = hint;
       snap.disabled = false;
+      // Some phones only say they have a light once the camera is running.
+      offerLight();
+      setTimeout(offerLight, 800);
     }, noCamera);
   });
 }
@@ -2647,7 +2730,7 @@ async function useCamera() {
   const pages = [];
   for (;;) {
     const picture = await camera(pages.length ? `Picture ${pages.length + 1}` : 'Take a picture',
-      'For a page, lay it flat on something darker than it, in good light, and fit all of it in. A line appears round it.', true, true);
+      'A page on something darker is outlined');
     if (!picture) {
       // Giving up on a later one keeps those already done.
       if (pages.length) break;

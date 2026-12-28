@@ -220,9 +220,12 @@ phone's gallery or anywhere your photos are backed up to.
 ### Using the camera
 
 1. Press **Use the camera**. For a page, lay it flat on something darker
-   than it, such as a table, in good light, and fit the whole page in. A
-   line appears round the page as Top Drawer finds it, and follows it as
-   you move. Press **Take the picture**.
+   than it, such as a table, and fit the whole page in. A line appears
+   round the page as Top Drawer finds it, and follows it as you move.
+   Press the round button to take the picture. If the light is poor,
+   press **Light** to turn on the phone's light; on a shiny page, tilt it
+   until the bright patch is off the words. **Pictures** uses a photo you
+   already have, and the cross closes the camera.
 2. Top Drawer shows the picture.
    - **If it found a page**, there is a line round it with a round handle
      on each corner. **Check each handle sits on a corner of the page**,

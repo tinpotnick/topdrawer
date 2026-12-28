@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.48 (2026-12-28). Everything here is open to change.
+Status: draft 0.49 (2026-12-28). Everything here is open to change.
 
 ## 1. The idea
 
@@ -2072,6 +2072,27 @@ are added.
 - **Slow phones.** The live look paces itself to about a fifth of the
   device's time, and the preview is made from a small copy. Tried on a
   Samsung S23 Ultra only.
+
+- **Which camera.** A phone with several back cameras, asked for "the
+  back camera", may hand over a wide or zoom lens. On the user's Samsung
+  S23 Ultra it did, and that lens offered no light. So the first time,
+  if the camera given has no light, the other back cameras are tried in
+  turn and the first with a light is used and remembered until the app
+  is closed. That is the main camera, and the better lens for a page.
+  One camera is open at a time: the first is closed before another is
+  tried.
+- **The light** (asked for by the user: other scanners need one
+  sometimes). Steady, not a flash, so glare on a shiny page is seen
+  before the picture is taken. Off each time the camera opens. Offered
+  only where the camera says the app may switch it; elsewhere it is not
+  shown. Not worked around on the Android side.
+- **Laid out as a camera** (asked for by the user: the screen had grown
+  until the button to take the picture had to be scrolled to). What the
+  camera sees fills a black screen; one round button below it takes the
+  picture, with the light on one side and the device's own pictures on
+  the other, a cross to close, and one short line of words. Nothing
+  scrolls. Where there is no camera the same screen offers a picture
+  from the device.
 
 **Not built.** Reading the words in a scan. Taking the picture by itself
 when the page is steady. Several pages in one file.
