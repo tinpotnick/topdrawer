@@ -1,0 +1,12 @@
+// The debug build is its own app, beside the real one: a build made here
+// cannot replace the one from Google Play (the keys differ), and must
+// never be a reason to uninstall it. See DEVELOPING.md.
+// Kept in a file of its own because the Tauri tool rewrites
+// build.gradle.kts and drops the line.
+android {
+    buildTypes {
+        debug {
+            applicationIdSuffix ".debug"
+        }
+    }
+}

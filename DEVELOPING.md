@@ -210,6 +210,21 @@ permission.
 Not yet done there: signing for any platform, release builds for Android,
 and iOS. The Mac and Windows builds have never been run on a real machine.
 
+## Trying a build on a phone
+
+A debug build is its own app, **Top Drawer test**
+(`uk.co.tinpot.topdrawer.debug`), with its own empty store. It installs
+beside the one from Google Play and cannot replace it: Android only lets
+an app be replaced by one signed with the same key, and Play signs with a
+key of its own. Never uninstall the real app to make room for a build;
+that erases what is in it.
+
+    cd app && npm run tauri android build -- --debug --apk --target aarch64
+    adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+
+The identifier is set in `app/src-tauri/gen/android/app/debug-id.gradle`,
+a file of its own because the Tauri tool rewrites `build.gradle.kts`.
+
 ## Releasing the Android app
 
 The app's identifier is `uk.co.tinpot.topdrawer`. Google Play takes a
