@@ -2419,17 +2419,56 @@ function chooseFile(accept) {
 /// Take a picture with the camera, without it going to the phone's
 /// gallery. Gives it as a canvas, as large as the camera made it, or null
 /// if the person gave up. With `orChoose`, a picture already on the device
-/// can be used instead.
-function camera(title, hint, orChoose) {
+/// can be used instead. With `live`, the page is looked for in what the
+/// camera sees and outlined as it moves (SPEC.md §19.1).
+function camera(title, hint, orChoose, live) {
   return new Promise((resolve) => {
     let stream = null;
     let done = false;
     const video = h('video.scan', { autoplay: true, muted: true, playsInline: true });
     const status = h('p.soft.small', null, 'Starting the camera.');
+    let shape = null;
+    let view = video;
+    if (live) {
+      const outline = document.createElementNS(SVG, 'svg');
+      outline.setAttribute('class', 'crop-outline');
+      outline.setAttribute('viewBox', '0 0 100 100');
+      outline.setAttribute('preserveAspectRatio', 'none');
+      shape = document.createElementNS(SVG, 'polygon');
+      outline.append(shape);
+      video.className = 'live';
+      view = h('div.live-frame', null, video, outline);
+    }
+    // Several times a second: where is the page now?
+    // It paces itself: a slow device looks less often, so that looking
+    // never takes more than about a fifth of its time.
+    let missed = 0;
+    let looking = null;
+    const look = () => {
+      if (done) return;
+      const began = performance.now();
+      lookOnce();
+      looking = setTimeout(look, Math.max(200, (performance.now() - began) * 4));
+    };
+    const lookOnce = () => {
+      if (!video.videoWidth) return;
+      const page = findPage(video, video.videoWidth, video.videoHeight);
+      if (page) {
+        missed = 0;
+        shape.setAttribute('points', page.map((c) => `${(c.x / video.videoWidth) * 100},${(c.y / video.videoHeight) * 100}`).join(' '));
+        status.textContent = 'Page found. Take the picture when all of it is inside the line.';
+      } else if (++missed > 3) {
+        // A few misses in a row, so the line does not flicker.
+        shape.removeAttribute('points');
+        status.textContent = hint;
+      }
+    };
+    if (live) looking = setTimeout(look, 200);
     const finish = (picture) => {
       if (done) return;
       done = true;
       clearInterval(watch);
+      clearTimeout(looking);
       if (stream) stream.getTracks().forEach((t) => t.stop());
       if (box.isConnected) closeSheet();
       resolve(picture);
@@ -2448,12 +2487,12 @@ function camera(title, hint, orChoose) {
         status.textContent = 'That is not a picture this device can read.';
       }
     } }, 'Use a picture from this device');
-    const box = sheet(title, video, status, snap, choose,
+    const box = sheet(title, view, status, snap, choose,
       h('button.btn.wide.quiet', { onclick: () => finish(null) }, 'Cancel'));
     // Also stops the camera if the sheet is closed some other way.
     const watch = setInterval(() => { if (!box.isConnected) finish(null); }, 300);
     const noCamera = () => {
-      video.remove();
+      view.remove();
       snap.remove();
       status.textContent = orChoose
         ? 'The camera cannot be used here. A picture already on this device can be used instead.'
@@ -2547,8 +2586,12 @@ function adjustPage(picture, number) {
       });
     }
     const make = (longest) => clean(straighten(picture, picture.width, picture.height, corners, longest), look.value);
+    // What it will look like is worked out from a small copy, so that
+    // moving a corner is answered at once on a slow device too.
+    let copy = null;
+    let shrunk = 1;
     function preview() {
-      const small = make(640);
+      const small = clean(straighten(copy, copy.width, copy.height, corners.map((c) => ({ x: c.x * shrunk, y: c.y * shrunk })), 640), look.value);
       result.width = small.width;
       result.height = small.height;
       result.getContext('2d').drawImage(small, 0, 0);
@@ -2558,6 +2601,8 @@ function adjustPage(picture, number) {
       shown.width = picture.width;
       shown.height = picture.height;
       shown.getContext('2d').drawImage(picture, 0, 0);
+      shrunk = Math.min(1, 1000 / Math.max(picture.width, picture.height));
+      copy = asCanvas(picture, Math.max(1, Math.round(picture.width * shrunk)), Math.max(1, Math.round(picture.height * shrunk)));
       const page = findPage(picture, picture.width, picture.height);
       found = !!page;
       corners = page || whole();
@@ -2568,6 +2613,17 @@ function adjustPage(picture, number) {
       preview();
     }
 
+    // Making the page takes a moment on a slow device: say so first, and
+    // let that be drawn before the work starts.
+    const working = h('p.working', { role: 'status' });
+    const use = async (more) => {
+      if (working.textContent) return;
+      working.textContent = 'Working on the page.';
+      for (const b of box.querySelectorAll('button, select')) b.disabled = true;
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+      if (!done) finish({ page: make(LONGEST_SIDE), more });
+    };
+
     const box = sheet(number > 1 ? `Page ${number}` : 'Scan a document',
       frame, note,
       h('div.pair', null,
@@ -2575,8 +2631,9 @@ function adjustPage(picture, number) {
         h('button.link', { type: 'button', onclick: () => { corners = whole(); place(); preview(); } }, 'Use the whole picture')),
       h('label.field', null, h('span', null, 'How it should look'), look),
       result,
-      h('button.btn.primary.wide', { onclick: () => finish({ page: make(LONGEST_SIDE), more: false }) }, icon('check', 20), number > 1 ? `Attach ${number} pages` : 'Attach this page'),
-      h('button.btn.wide', { onclick: () => finish({ page: make(LONGEST_SIDE), more: true }) }, 'Add another page'),
+      working,
+      h('button.btn.primary.wide', { onclick: () => use(false) }, icon('check', 20), number > 1 ? `Attach ${number} pages` : 'Attach this page'),
+      h('button.btn.wide', { onclick: () => use(true) }, 'Add another page'),
       h('button.btn.wide.quiet', { onclick: () => finish('again') }, 'Take it again'),
       h('button.btn.wide.quiet', { onclick: () => finish(null) }, 'Cancel'));
     const watch = setInterval(() => { if (!box.isConnected) finish(null); }, 300);
@@ -2590,7 +2647,7 @@ async function scanDocument() {
   const pages = [];
   for (;;) {
     const picture = await camera(pages.length ? `Page ${pages.length + 1}` : 'Scan a document',
-      'Lay the page flat on something darker than it, in good light, and fit all of it in.', true);
+      'Lay the page flat on something darker than it, in good light, and fit all of it in.', true, true);
     if (!picture) {
       // Giving up on a later page keeps the ones already done.
       if (pages.length) break;
@@ -2607,6 +2664,7 @@ async function scanDocument() {
   }
   const at = stamp();
   const files = [];
+  toast(pages.length > 1 ? `Attaching ${pages.length} pages.` : 'Attaching the page.');
   for (const [i, page] of pages.entries()) {
     const blob = await new Promise((r) => page.toBlob(r, 'image/jpeg', PICTURE_QUALITY));
     if (!blob) throw 'The scan could not be made.';

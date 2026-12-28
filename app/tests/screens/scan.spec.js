@@ -78,8 +78,17 @@ test('a page is found in a photo, pulled square, cleaned and attached', async ({
   // What it will look like is shown before anything is attached.
   expect(await page.locator('.crop-result').evaluate((c) => c.width)).toBeGreaterThan(100);
 
+  // It says it is working before the work starts, and cannot be pressed twice.
+  await page.evaluate(() => {
+    window.saidWorking = false;
+    new MutationObserver(() => {
+      const line = document.querySelector('.sheet .working');
+      if (line?.textContent === 'Working on the page.' && document.querySelector('.sheet .btn.primary')?.disabled) window.saidWorking = true;
+    }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
   await page.click('text=Attach this page');
   await expect(page.locator('.files .row .title')).toHaveText([/^scan-.*\.jpg$/]);
+  expect(await page.evaluate(() => window.saidWorking)).toBe(true);
   const kept = (await mine.call('item', { space, item })).files[0];
   expect(kept.picture).toBe(true);
 
@@ -153,4 +162,50 @@ test('a new item takes files before it is saved', async ({ page, device }) => {
   await expect(page.locator('.files .row .title')).toHaveText(['manual.pdf']);
   const items = (await mine.call('overview')).spaces.find((s) => s.id === space);
   expect(items).toBeTruthy();
+});
+
+test('the page is outlined in what the camera sees, before the picture is taken', async ({ page, device }) => {
+  const mine = await device();
+  const space = await mine.setUp('Bob', 'Phone');
+  await mine.add(space, 'note', { title: 'Passport' });
+  // A camera that sees the made-up page on its table.
+  await page.addInitScript(([corners, [w, h]]) => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      const paint = () => {
+        ctx.fillStyle = '#3a3530';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#e6e2da';
+        ctx.beginPath();
+        corners.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        ctx.closePath();
+        ctx.fill();
+      };
+      paint();
+      setInterval(paint, 100);
+      return canvas.captureStream(10);
+    };
+  }, [PAGE, SIZE]);
+  await signIn(page, mine, 'Bob', 'Phone');
+  await page.click('.row:has(.title:text-is("Passport"))');
+  await page.click('text=Scan a document');
+
+  await expect(page.locator('.sheet')).toContainText('Page found');
+  const points = (await page.locator('.live-frame polygon').getAttribute('points')).split(' ').map((p) => p.split(',').map(Number));
+  PAGE.forEach(([x, y], i) => {
+    expect(Math.abs(points[i][0] - (x / SIZE[0]) * 100)).toBeLessThan(2);
+    expect(Math.abs(points[i][1] - (y / SIZE[1]) * 100)).toBeLessThan(2);
+  });
+
+  // The picture taken is the one that was outlined.
+  await page.click('button:has-text("Take the picture")');
+  await page.waitForSelector('.crop');
+  const found = await corners(page);
+  PAGE.forEach(([x, y], i) => {
+    expect(Math.abs(found[i][0] - x / SIZE[0])).toBeLessThan(0.02);
+    expect(Math.abs(found[i][1] - y / SIZE[1])).toBeLessThan(0.02);
+  });
 });

@@ -220,8 +220,11 @@ are backed up to.
 ### Scanning a document
 
 1. Lay the page flat on something darker than it, such as a table, in good
-   light. Press **Scan a document**, fit the whole page in, and press
-   **Take the picture**.
+   light. Press **Scan a document** and fit the whole page in. A line
+   appears round the page as Top Drawer finds it, and follows it as you
+   move. When the line is round the whole page, press **Take the
+   picture**. If no line appears you can still take it, and set the
+   corners yourself in the next step.
 2. Top Drawer shows the picture with a line round the page and a round
    handle on each corner. **Check each handle sits on a corner of the
    page**, and drag any that do not. Top Drawer finds the page by looking

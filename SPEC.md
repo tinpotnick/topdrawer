@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.46 (2026-12-28). Everything here is open to change.
+Status: draft 0.47 (2026-12-28). Everything here is open to change.
 
 ## 1. The idea
 
@@ -2015,6 +2015,12 @@ file", wherever files are added.
 
 1. **A picture**, from the camera inside the app (never the device's
    gallery), or one already on the device where there is no camera.
+   While the camera is open the page is looked for five times a second
+   in what it sees, and outlined, so the person can see it has been found
+   before taking the picture (asked for by the user after the first try
+   on a phone). All of what the camera sees is shown, not a cropped
+   middle, so the line is where the page is. The line is dropped only
+   after several misses in a row, so it does not flicker.
 2. **The page is found**: the picture is made small and grey, split into
    light and dark at the level that separates them best, and the largest
    light patch is taken for the page; its four corners are the points of

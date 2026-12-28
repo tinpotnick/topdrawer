@@ -541,3 +541,9 @@ body.wide.solo #app, body.wide.solo #layer { grid-column: 2 / 4; padding-inline:
 .corner::after { content: ""; position: absolute; inset: 11px; border-radius: 50%; background: #fff; border: 3px solid var(--amber); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
 .corner:focus-visible::after { outline: 3px solid var(--ink); outline-offset: 2px; }
 .crop-result { display: block; max-width: 100%; max-height: 34vh; margin: 4px auto 14px; border-radius: 6px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15); background: #fff; }
+
+/* The camera while scanning: all of what it sees, with the page outlined. */
+.live-frame { position: relative; width: fit-content; max-width: 100%; margin: 0 auto 10px; }
+video.live { display: block; max-width: 100%; max-height: 58vh; border-radius: 6px; background: #000; }
+.working { margin: 0 14px 10px; font-weight: 600; min-height: 1.4em; }
+.working:empty { display: none; }
