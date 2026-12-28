@@ -201,6 +201,40 @@ left. Press the copy button and paste it into the website.
 In a shared space, everyone in the space gets the same codes, so either of
 you can sign in. If the phone is lost, the codes are not lost with it.
 
+## Attaching files
+
+A scan of a policy, a photo of a passport, a letter as a PDF: any item can
+have files attached. Open the item and look for **Files**.
+
+- **Attach a file** lets you choose one from the device.
+- **Take a photo** uses the camera inside Top Drawer. The photo is kept
+  only in Top Drawer: it does not go to your phone's gallery or anywhere
+  your photos are backed up to. Fill the picture with the page, in good
+  light.
+
+A file can be up to 10 MB, and an item can have up to 20. A large picture
+is made smaller as it is attached, small enough to send easily and still
+sharp enough to read a page of small print. The original is not kept, so
+keep your own copy if you need it at full size.
+
+**Opening.** Press **Open** beside a file. A picture is shown inside Top
+Drawer. Anything else, such as a PDF, is opened by another app on your
+device, which is given an unlocked copy. Top Drawer removes that copy
+after ten minutes.
+
+**Sharing.** In a shared space, an attached file goes to the others with
+the next file you send, like any other change. That one file will be
+larger than usual. If a device shows a file as **Not on this device yet**,
+send a file from it to someone who has the file; the next file they send
+back brings it.
+
+**Removing.** Press **Remove** beside a file. It goes from the item on
+every device in the space as they hear.
+
+Everyone in a shared space must have a version of Top Drawer that can
+attach files before anyone attaches one. An older version will refuse the
+file that carries it.
+
 ## Importing from another app
 
 If your passwords are in another app or in your browser, you do not have to
@@ -218,7 +252,8 @@ Top Drawer reads three kinds of file:
 Before anything is added, Top Drawer shows what it found and asks which
 space to put it in. It also lists anything it cannot take, by name, so
 nothing goes missing without you knowing. Passkeys and attached files are
-the usual ones: they stay in the app they came from. Importing the same file
+the usual ones: they stay in the app they came from. A file can be attached
+again here afterwards (see "Attaching files"). Importing the same file
 twice does not make copies.
 
 **Delete the file afterwards.** These files are not locked. Anyone who gets
@@ -456,6 +491,11 @@ address in your browser.
   They were encrypted, and stay so. It does not scrub the device's storage,
   so before selling or giving away a phone, reset the phone itself as you
   would anyway.
+- Attached files are encrypted on the device like everything else, and
+  inside the files you pass to other people. A picture you open is shown
+  inside Top Drawer and written nowhere.
+- A photo taken with **Take a photo** goes straight into Top Drawer. It is
+  not saved to the phone's gallery.
 - A web address you open from an item is opened by your browser, not by
   Top Drawer. Top Drawer passes the browser that address and nothing
   else. Your browser, and the site, will know you went there, as with any
@@ -468,6 +508,15 @@ address in your browser.
 
 **Not protected**
 
+- **An attached file that is not a picture, while it is open.** To show a
+  PDF or other document, Top Drawer hands another app an unlocked copy. On
+  a phone only the app you choose can read it. On a computer it sits in a
+  folder that only you can read. Top Drawer removes its copy after ten
+  minutes, but the other app may keep one of its own, and may sync it
+  elsewhere. The same goes for **Save or send a copy** of a picture: that
+  copy is yours to look after.
+- **A file you attached from the device is still where it was.** Attaching
+  a scan from your Downloads folder does not remove it from there.
 - **Reminders.** So that your phone can remind you while Top Drawer is
   locked, it keeps the *title* of each thing that is coming due and its
   *date* outside the encrypted store. The details of the item, and any
@@ -546,7 +595,9 @@ address in your browser.
 ## Not built yet
 
 - Scanning the code on the emergency sheet; for now the words are typed.
-- Attachments such as a scan of a document.
+- Straightening or cropping a photo of a page, and putting several pages
+  into one file.
+- Bringing attached files across when importing from another app.
 - Passkeys.
 - Moving straight from another app on the same phone without a file.
 - iPhone.

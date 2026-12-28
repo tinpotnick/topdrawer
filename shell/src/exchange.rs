@@ -415,7 +415,7 @@ fn read_cxf(bytes: &[u8]) -> Res<Found> {
                 }
                 "passkey" => found.skip(name, "A passkey. Top Drawer cannot hold passkeys, so it stays in the app it came from."),
                 "ssh-key" => found.skip(name, "An SSH key, which Top Drawer does not hold."),
-                "file" => found.skip(name, "An attached file. Top Drawer has no attachments yet."),
+                "file" => found.skip(name, "An attached file. Importing does not bring files across; attach it here afterwards."),
                 "generated-password" | "item-reference" => {}
                 other => found.skip(name, &format!("A kind of detail Top Drawer does not know (\"{other}\").")),
             }
@@ -679,7 +679,7 @@ fn put_1p_field(e: &mut Entry, found: &mut Found, item_title: &str, field: &Json
             e.text(name, &shown);
         }
         "url" => e.put(name, Value::Url(text)),
-        "file" => found.skip(item_title, "An attached file. Top Drawer has no attachments yet."),
+        "file" => found.skip(item_title, "An attached file. Importing does not bring files across; attach it here afterwards."),
         _ => {
             let to = match (e.kind.as_str(), lower.as_str()) {
                 ("identity", "number") if !e.has("number") => "number",
@@ -713,7 +713,7 @@ fn read_1pux(data: &[u8], files: &BTreeMap<String, Vec<u8>>) -> Res<Found> {
                 "001" | "005" => "login",
                 "103" | "106" => "identity",
                 "006" => {
-                    found.skip(name, "A document. Top Drawer has no attachments yet.");
+                    found.skip(name, "A document. Importing does not bring files across; attach it here afterwards.");
                     continue;
                 }
                 _ if has_login => "login",
@@ -747,7 +747,7 @@ fn read_1pux(data: &[u8], files: &BTreeMap<String, Vec<u8>>) -> Res<Found> {
             }
             e.note(s(details, "notesPlain"));
             if details.get("documentAttributes").is_some_and(|d| !d.is_null()) {
-                found.skip(name, "Its attached file. Top Drawer has no attachments yet; the rest was taken.");
+                found.skip(name, "Its attached file. Importing does not bring files across; the rest was taken.");
             }
             if e.fields.len() > 1 {
                 found.entries.push(e);
@@ -757,7 +757,7 @@ fn read_1pux(data: &[u8], files: &BTreeMap<String, Vec<u8>>) -> Res<Found> {
         }
     }
     if attached > 0 && !found.skipped.iter().any(|(_, w)| w.contains("attach") || w.contains("document")) {
-        found.skip("Attached files", &format!("{attached} attached files. Top Drawer has no attachments yet."));
+        found.skip("Attached files", &format!("{attached} attached files. Importing does not bring files across; attach them here afterwards."));
     }
     Ok(found)
 }

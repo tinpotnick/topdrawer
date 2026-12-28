@@ -108,6 +108,22 @@ mod device {
         Ok(json!({}))
     }
 
+    /// Hand an attached file to whatever app on the phone shows that kind
+    /// of file. The window names the file; its bytes come from the store.
+    #[tauri::command(async)]
+    pub fn open_attached(app: tauri::State<'_, App>, files: tauri::State<'_, Files>, space: String, item: String, file: String) -> Res {
+        let got = super::attached(&app, &space, &item, &file)?;
+        let args = json!({ "name": super::plain_name(&got), "mime": got["mime"], "data": got["data"] });
+        files.0.run_mobile_plugin::<Json>("open", args).map_err(|e| match e {
+            tauri::plugin::mobile::PluginInvokeError::InvokeRejected(r) => r.message.unwrap_or_else(|| "The file could not be opened.".into()),
+            other => other.to_string(),
+        })?;
+        Ok(json!({}))
+    }
+
+    /// Nothing to clear on a phone: its plugin removes its own copies.
+    pub fn clear_opened(_app: &tauri::AppHandle) {}
+
     /// The share sheet is where a phone asks where a file should go.
     #[tauri::command]
     pub fn choose_place(_name: String) -> Res {
@@ -301,6 +317,55 @@ mod device {
     pub fn open_site(app: tauri::State<'_, App>, space: String, item: String, field: String) -> Res {
         let url = super::site(&app, &space, &item, &field)?;
         tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| format!("The web address could not be opened: {e}."))?;
+        Ok(json!({}))
+    }
+
+    /// How long an attached file handed to another program is left for it
+    /// to read.
+    const KEEP_OPENED: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+    fn opened_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+        Ok(app.path().app_cache_dir().map_err(|e| e.to_string())?.join("opened"))
+    }
+
+    /// Remove the copies of attached files made for other programs.
+    pub fn clear_opened(app: &tauri::AppHandle) {
+        if let Ok(dir) = opened_dir(app) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// Hand an attached file to whatever program shows that kind of file.
+    /// The window names the file; its bytes come from the store. The copy
+    /// is not locked: it is in a folder only this person can read, and is
+    /// removed after ten minutes, when the next one is opened, and when
+    /// the app starts.
+    #[tauri::command(async)]
+    pub fn open_attached(handle: tauri::AppHandle, app: tauri::State<'_, App>, space: String, item: String, file: String) -> Res {
+        let got = super::attached(&app, &space, &item, &file)?;
+        let bytes = got["data"].as_str().and_then(topdrawer_core::crypto::b64_decode).ok_or("The file could not be opened.")?;
+        let fail = |e: std::io::Error| format!("The file could not be opened: {e}.");
+        clear_opened(&handle);
+        let dir = opened_dir(&handle)?;
+        std::fs::create_dir_all(&dir).map_err(fail)?;
+        let path = dir.join(super::plain_name(&got));
+        {
+            use std::io::Write;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+                let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+                options.mode(0o600);
+            }
+            options.open(&path).map_err(fail)?.write_all(&bytes).map_err(fail)?;
+        }
+        tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|e| format!("The file could not be opened: {e}."))?;
+        std::thread::spawn(move || {
+            std::thread::sleep(KEEP_OPENED);
+            let _ = std::fs::remove_file(path);
+        });
         Ok(json!({}))
     }
 
@@ -517,6 +582,24 @@ fn site(app: &tauri::State<'_, App>, space: &str, item: &str, field: &str) -> Re
     found["url"].as_str().map(str::to_string).ok_or_else(|| "That is not a web address.".into())
 }
 
+/// An attached file, as the store gives it: name, kind and bytes.
+fn attached(app: &tauri::State<'_, App>, space: &str, item: &str, file: &str) -> Result<Json, String> {
+    let args = json!({ "space": space, "item": item, "file": file });
+    with(app, |shell| shell.call("attached", &args, now()))
+}
+
+/// The file's name with only plain characters, for a folder on the device.
+fn plain_name(got: &Json) -> String {
+    let name: String = got["name"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_alphanumeric() || "-_. ()".contains(c) { c } else { '_' })
+        .collect();
+    let name = name.trim().trim_start_matches('.').to_string();
+    if name.is_empty() { "file".to_string() } else { name }
+}
+
 /// What the About page says about this copy of the app.
 #[tauri::command]
 fn about() -> Res {
@@ -593,6 +676,8 @@ pub fn run() {
             #[cfg(debug_assertions)]
             let dir = std::env::var_os("TOPDRAWER_DIR").map_or(dir, Into::into);
             app.manage(App(Mutex::new(Shell::new(&dir, OsEntropy))));
+            // Copies of attached files made for other programs do not outlive a run.
+            device::clear_opened(app.handle());
             #[cfg(not(target_os = "android"))]
             app.manage(device::launched());
             #[cfg(not(target_os = "android"))]
@@ -624,6 +709,7 @@ pub fn run() {
             device::show_saved,
             device::open_link,
             device::open_site,
+            device::open_attached,
             about,
             device::take_file,
             device::set_reminders,

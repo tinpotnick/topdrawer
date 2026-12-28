@@ -275,3 +275,112 @@ fn ratchet_state_survives_save_and_load() {
     bet.open(&file).unwrap();
     assert_eq!(bet.state(), bob.state());
 }
+
+/// Attached files kept in memory, as a caller would keep them on disk.
+#[derive(Default)]
+struct Shelf(std::collections::BTreeMap<BlobId, Vec<u8>>);
+
+impl Blobs for Shelf {
+    fn has(&self, id: &BlobId) -> bool {
+        self.0.contains_key(id)
+    }
+    fn get(&self, id: &BlobId) -> Option<Vec<u8>> {
+        self.0.get(id).cloned()
+    }
+    fn put(&mut self, id: BlobId, bytes: &[u8]) {
+        self.0.insert(id, bytes.to_vec());
+    }
+}
+
+fn keep(shelf: &mut Shelf, bytes: &[u8]) -> BlobId {
+    let id = BlobId(crypto::sha256(&[bytes]));
+    shelf.put(id, bytes);
+    id
+}
+
+#[test]
+fn an_attached_file_goes_once_with_its_op_and_again_when_asked_for() {
+    let mut w = world();
+    let (mut bobs, mut hers, mut tablets) = (Shelf::default(), Shelf::default(), Shelf::default());
+    let scan = vec![7u8; 50_000];
+    let id = keep(&mut bobs, &scan);
+    w.bob.set_field(iid(1), "title", text("Passport"), 30);
+    w.bob.attach(iid(1), id, "passport.jpg", scan.len() as u64, "image/jpeg", 30);
+
+    // It rides in the next file, and is hidden like everything else.
+    let first = w.bob.seal_with(None, 31, &mut w.e, &bobs);
+    assert!(first.len() < 5_000, "fifty thousand equal bytes compress, and are encrypted");
+    let receipt = w.bet.open_with(&first, &mut hers).unwrap();
+    assert_eq!(receipt.files, 1);
+    assert_eq!(hers.get(&id), Some(scan.clone()));
+    let attached: Vec<_> = w.bet.state().item(iid(1)).unwrap().files().collect();
+    assert_eq!(attached.len(), 1);
+    assert_eq!((attached[0].0, attached[0].1.name.as_str(), attached[0].1.size), (id, "passport.jpg", 50_000));
+
+    // Not sent a second time unasked, though the op is until she replies.
+    let second = w.bob.seal_with(None, 32, &mut w.e, &bobs);
+    let mut nowhere = Shelf::default();
+    let mut copy = w.bet.clone();
+    assert_eq!(copy.open_with(&second, &mut nowhere).unwrap().files, 0);
+
+    // A device that joins later has the item but not the file. Its first
+    // file says so, and the next one it is sent brings it.
+    let mut tablet = join(&mut w.bob, "Bob", "tablet", 33, &mut w.e);
+    assert_eq!(tablet.state().live_blobs().len(), 1);
+    let asking = tablet.seal_with(None, 34, &mut w.e, &tablets);
+    assert_eq!(w.bob.open_with(&asking, &mut bobs).unwrap().files, 0);
+    let answer = w.bob.seal_with(None, 35, &mut w.e, &bobs);
+    assert_eq!(tablet.open_with(&answer, &mut tablets).unwrap().files, 1);
+    assert_eq!(tablets.get(&id), Some(scan));
+    // Asked for once is sent once.
+    let after = w.bob.seal_with(None, 36, &mut w.e, &bobs);
+    assert_eq!(tablet.open_with(&after, &mut Shelf::default()).unwrap().files, 0);
+}
+
+#[test]
+fn a_file_taken_off_stays_if_someone_attached_it_again_unseen() {
+    let mut w = world();
+    let (mut bobs, mut hers) = (Shelf::default(), Shelf::default());
+    let id = keep(&mut bobs, b"the policy");
+    w.bob.set_field(iid(1), "title", text("Car"), 30);
+    w.bob.attach(iid(1), id, "policy.pdf", 10, "application/pdf", 30);
+    let f = w.bob.seal_with(None, 31, &mut w.e, &bobs);
+    w.bet.open_with(&f, &mut hers).unwrap();
+
+    // He takes it off; she, not having heard, attaches the same file again.
+    w.bob.detach(iid(1), id, 40);
+    assert_eq!(w.bob.state().item(iid(1)).unwrap().files().count(), 0);
+    assert!(w.bob.state().live_blobs().is_empty());
+    w.bet.attach(iid(1), id, "policy (signed).pdf", 10, "application/pdf", 41);
+    let (a, b) = (w.bob.seal_with(None, 42, &mut w.e, &bobs), w.bet.seal_with(None, 42, &mut w.e, &hers));
+    w.bet.open_with(&a, &mut hers).unwrap();
+    w.bob.open_with(&b, &mut bobs).unwrap();
+    assert_eq!(w.bob.state(), w.bet.state());
+    let kept: Vec<_> = w.bob.state().item(iid(1)).unwrap().files().map(|(_, a)| a.name.clone()).collect();
+    assert_eq!(kept, ["policy (signed).pdf"]);
+
+    // Taken off by someone who has seen every attaching, it is gone for both.
+    w.bet.detach(iid(1), id, 50);
+    let c = w.bet.seal_with(None, 51, &mut w.e, &hers);
+    w.bob.open_with(&c, &mut bobs).unwrap();
+    assert_eq!(w.bob.state().item(iid(1)).unwrap().files().count(), 0);
+    assert_eq!(w.bob.state(), w.bet.state());
+}
+
+#[test]
+fn bytes_that_are_not_what_the_hash_says_are_not_kept() {
+    let mut w = world();
+    let (mut bobs, mut hers) = (Shelf::default(), Shelf::default());
+    let id = BlobId(crypto::sha256(&[b"the real file"]));
+    // His shelf holds something else under that name.
+    bobs.put(id, b"something else");
+    w.bob.set_field(iid(1), "title", text("Car"), 30);
+    w.bob.attach(iid(1), id, "policy.pdf", 13, "application/pdf", 30);
+    let f = w.bob.seal_with(None, 31, &mut w.e, &bobs);
+    assert_eq!(w.bet.open_with(&f, &mut hers).unwrap().files, 0);
+    assert!(hers.0.is_empty());
+    // And a file nothing refers to is not kept either.
+    let stray = keep(&mut bobs, b"nothing points here");
+    let _ = stray;
+    assert_eq!(w.bet.state().live_blobs().len(), 1);
+}

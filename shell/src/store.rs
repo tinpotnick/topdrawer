@@ -5,6 +5,7 @@
 //! key.dev       the store key, wrapped by the platform keystore
 //! profile.tds   who this is, and the spaces in display order
 //! <space>.tds   one replica: its keys, log and state
+//! file-<space>-<hash>.tds   one attached file
 //! ```
 //!
 //! Every `.tds` file is a sealed file (SPEC.md §8.2) under the store key.
@@ -23,7 +24,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use topdrawer_core::vault::{self, Key, Stretch};
-use topdrawer_core::{Card, Entropy, Joining, Replica, ReplicaId, SpaceId};
+use topdrawer_core::{BlobId, Blobs, Card, Entropy, Joining, Replica, ReplicaId, SpaceId};
 
 /// The store key sealed under a passphrase.
 const KEY_FILE: [u8; 4] = *b"TDK1";
@@ -290,9 +291,51 @@ impl Store {
         self.write(&space_file(replica.space()), &sealed)
     }
 
-    /// Take a space off this device.
+    /// Take a space off this device, with the files attached in it.
     pub fn delete_space(&self, id: SpaceId) -> Result<(), String> {
-        fs::remove_file(self.dir.join(space_file(id))).map_err(|e| format!("The space could not be removed: {e}."))
+        fs::remove_file(self.dir.join(space_file(id))).map_err(|e| format!("The space could not be removed: {e}."))?;
+        for blob in self.blobs(id) {
+            self.delete_blob(id, blob);
+        }
+        Ok(())
+    }
+
+    // ---- attached files ---------------------------------------------------
+
+    pub fn has_blob(&self, space: SpaceId, id: BlobId) -> bool {
+        self.dir.join(blob_file(space, id)).exists()
+    }
+
+    pub fn read_blob(&self, key: &Key, space: SpaceId, id: BlobId) -> Option<Vec<u8>> {
+        self.open(&blob_file(space, id), key).ok()
+    }
+
+    pub fn write_blob(&self, key: &Key, space: SpaceId, id: BlobId, bytes: &[u8], entropy: &mut impl Entropy) -> Result<(), String> {
+        self.write(&blob_file(space, id), &vault::seal(vault::STORE, b"", key, bytes, entropy))
+    }
+
+    pub fn delete_blob(&self, space: SpaceId, id: BlobId) {
+        let _ = fs::remove_file(self.dir.join(blob_file(space, id)));
+    }
+
+    /// The attached files held for a space.
+    pub fn blobs(&self, space: SpaceId) -> Vec<BlobId> {
+        let prefix = format!("file-{space}-");
+        let Ok(listing) = fs::read_dir(&self.dir) else { return Vec::new() };
+        listing
+            .flatten()
+            .filter_map(|e| e.file_name().to_string_lossy().strip_prefix(&prefix)?.strip_suffix(".tds")?.parse().ok())
+            .collect()
+    }
+
+    /// Remove attached files that nothing in the space refers to any more.
+    pub fn sweep(&self, replica: &Replica) {
+        let live = replica.state().live_blobs();
+        for id in self.blobs(replica.space()) {
+            if !live.contains(&id) {
+                self.delete_blob(replica.space(), id);
+            }
+        }
     }
 
     fn open(&self, name: &str, key: &Key) -> Result<Vec<u8>, String> {
@@ -323,6 +366,47 @@ impl Store {
             f.sync_all().map_err(fail)?;
         }
         fs::rename(&tmp, self.dir.join(name)).map_err(fail)
+    }
+}
+
+fn blob_file(space: SpaceId, id: BlobId) -> String {
+    format!("file-{space}-{id}.tds")
+}
+
+/// One space's attached files, for the core to read when it makes a file
+/// to send.
+pub struct Shelf<'a> {
+    pub store: &'a Store,
+    pub key: &'a Key,
+    pub space: SpaceId,
+}
+
+impl Blobs for Shelf<'_> {
+    fn has(&self, id: &BlobId) -> bool {
+        self.store.has_blob(self.space, *id)
+    }
+    fn get(&self, id: &BlobId) -> Option<Vec<u8>> {
+        self.store.read_blob(self.key, self.space, *id)
+    }
+    fn put(&mut self, _: BlobId, _: &[u8]) {}
+}
+
+/// The same, for the core to put arriving files into.
+pub struct Intake<'a, E: Entropy> {
+    pub shelf: Shelf<'a>,
+    pub entropy: &'a mut E,
+}
+
+impl<E: Entropy> Blobs for Intake<'_, E> {
+    fn has(&self, id: &BlobId) -> bool {
+        self.shelf.has(id)
+    }
+    fn get(&self, id: &BlobId) -> Option<Vec<u8>> {
+        self.shelf.get(id)
+    }
+    fn put(&mut self, id: BlobId, bytes: &[u8]) {
+        // One that cannot be written is still wanted, and is asked for again.
+        let _ = self.shelf.store.write_blob(self.shelf.key, self.shelf.space, id, bytes, self.entropy);
     }
 }
 

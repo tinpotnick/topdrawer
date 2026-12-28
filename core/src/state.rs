@@ -5,7 +5,7 @@
 //! applying an op twice changes nothing.
 
 use crate::ids::Blob;
-use crate::{ItemId, LevelVector, Op, OpBody, PersonId, PublicKey, ReplicaId, SpaceId, Stamp, Value};
+use crate::{BlobId, ItemId, LevelVector, Op, OpBody, PersonId, PublicKey, ReplicaId, SpaceId, Stamp, Value};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -83,6 +83,33 @@ pub struct Item {
     deletes: BTreeMap<Stamp, LevelVector>,
     /// Identity of every op that wrote content to this item.
     content: BTreeSet<(ReplicaId, u64)>,
+    /// Files attached: an add-wins set (SPEC.md §4.3).
+    #[serde(default)]
+    files: BTreeMap<BlobId, FileRef>,
+}
+
+/// Every attaching and detaching of one file on one item.
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+struct FileRef {
+    adds: BTreeMap<Stamp, Attached>,
+    /// By the stamp of the op that took it off: the adds it had seen.
+    dels: BTreeMap<Stamp, Vec<Stamp>>,
+}
+
+impl FileRef {
+    /// The newest attaching that nobody who saw it has taken off.
+    fn live(&self) -> Option<(Stamp, &Attached)> {
+        self.adds.iter().rev().find(|(s, _)| !self.dels.values().any(|seen| seen.contains(s))).map(|(s, a)| (*s, a))
+    }
+}
+
+/// A file as it was attached.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Attached {
+    pub name: String,
+    pub size: u64,
+    pub mime: String,
+    pub wall: u64,
 }
 
 /// Every write a field has received. The newest is the value; the rest is
@@ -118,6 +145,18 @@ impl State {
             }
             OpBody::DelItem { item, seen } => {
                 self.items.entry(*item).or_default().deletes.insert(stamp, seen.clone());
+            }
+            OpBody::AddBlobRef { item, hash, name, size, mime } => {
+                let it = self.items.entry(*item).or_default();
+                it.content.insert((op.replica, op.seq));
+                it.files.entry(*hash).or_default().adds.insert(
+                    stamp,
+                    Attached { name: name.clone(), size: *size, mime: mime.clone(), wall: op.wall },
+                );
+            }
+            OpBody::DelBlobRef { item, hash, adds } => {
+                let it = self.items.entry(*item).or_default();
+                it.files.entry(*hash).or_default().dels.insert(stamp, adds.clone());
             }
             OpBody::Genesis { sign_key, box_key, person, name, device, .. } => {
                 self.member(op, Change::Admit {
@@ -316,6 +355,15 @@ impl State {
                 mine.deletes.entry(*s).or_insert_with(|| seen.clone());
             }
             mine.content.extend(theirs.content.iter().copied());
+            for (hash, file) in &theirs.files {
+                let f = mine.files.entry(*hash).or_default();
+                for (s, a) in &file.adds {
+                    f.adds.entry(*s).or_insert_with(|| a.clone());
+                }
+                for (s, seen) in &file.dels {
+                    f.dels.entry(*s).or_insert_with(|| seen.clone());
+                }
+            }
         }
         for (p, names) in &other.renames {
             let mine = self.renames.entry(*p).or_default();
@@ -345,9 +393,14 @@ impl State {
                 field.writes.retain(|s, _| s.replica != r);
             }
             item.fields.retain(|_, f| !f.writes.is_empty());
+            for file in item.files.values_mut() {
+                file.adds.retain(|s, _| s.replica != r);
+                file.dels.retain(|s, _| s.replica != r);
+            }
+            item.files.retain(|_, f| !(f.adds.is_empty() && f.dels.is_empty()));
         }
         self.items.retain(|_, it| {
-            !(it.types.is_empty() && it.fields.is_empty() && it.deletes.is_empty() && it.content.is_empty())
+            !(it.types.is_empty() && it.fields.is_empty() && it.deletes.is_empty() && it.content.is_empty() && it.files.is_empty())
         });
         self.member_ops.retain(|_, op| op.author != r);
         self.box_keys.remove(&r);
@@ -366,6 +419,7 @@ impl State {
                 .keys()
                 .chain(it.deletes.keys())
                 .chain(it.fields.values().flat_map(|f| f.writes.keys()))
+                .chain(it.files.values().flat_map(|f| f.adds.keys().chain(f.dels.keys())))
         });
         items
             .chain(self.member_ops.keys())
@@ -422,6 +476,11 @@ impl State {
         self.items.iter().filter(|(_, it)| !it.is_deleted()).map(|(&id, it)| (id, it))
     }
 
+    /// The files attached to items that are not deleted.
+    pub fn live_blobs(&self) -> BTreeSet<BlobId> {
+        self.items().flat_map(|(_, it)| it.files().map(|(hash, _)| hash)).collect()
+    }
+
     /// Every item, deleted ones included.
     pub fn all_items(&self) -> impl Iterator<Item = (ItemId, &Item)> {
         self.items.iter().map(|(&id, it)| (id, it))
@@ -453,6 +512,20 @@ impl Item {
 
     pub fn value(&self, name: &str) -> Option<&Value> {
         self.fields.get(name).and_then(Field::value)
+    }
+
+    /// Files attached now, oldest first.
+    pub fn files(&self) -> impl Iterator<Item = (BlobId, &Attached)> {
+        let mut live: Vec<(Stamp, BlobId, &Attached)> =
+            self.files.iter().filter_map(|(hash, f)| f.live().map(|(s, a)| (s, *hash, a))).collect();
+        live.sort_by_key(|(s, hash, _)| (*s, *hash));
+        live.into_iter().map(|(_, hash, a)| (hash, a))
+    }
+
+    /// The attachings of a file that have been seen here, for the op that
+    /// takes it off.
+    pub fn file_adds(&self, hash: BlobId) -> Vec<Stamp> {
+        self.files.get(&hash).map(|f| f.adds.keys().copied().collect()).unwrap_or_default()
     }
 
     /// Fields that currently have a value.

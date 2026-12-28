@@ -12,10 +12,10 @@ use crate::store::{Moved, PendingMove, SpaceEntry, Store};
 use crate::{text, Open, Res};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
-use topdrawer_core::crypto::{b64_decode, b64_encode};
+use topdrawer_core::crypto::{b64_decode, b64_encode, sha256};
 use topdrawer_core::vault::Key;
 use topdrawer_core::wire;
-use topdrawer_core::{Blob, Card, Entropy, Invite, Joining, Replica, SpaceId};
+use topdrawer_core::{Blob, BlobId, Card, Entropy, Invite, Joining, Replica, SpaceId};
 
 const SHOWN_BY_NEW: &str = "tdmove:1:";
 const SHOWN_BY_OLD: &str = "tdfrom:1:";
@@ -39,6 +39,9 @@ struct Part {
     /// Who the welcome is from: what a joining device would have scanned.
     card: Card,
     welcome: Blob,
+    /// The files attached in the space, those the old device holds.
+    #[serde(default)]
+    files: Vec<(BlobId, Blob)>,
 }
 
 pub(crate) fn call(
@@ -114,7 +117,7 @@ pub(crate) fn take(file: &[u8], now: u64, open: &mut Open, store: &Store, entrop
     let contents: Contents = topdrawer_core::from_cbor(&plain).ok_or("This file cannot be read. Nothing was taken from it.")?;
 
     // Everything is opened before anything is kept: all of it or none.
-    let mut arrived: Vec<(String, Replica)> = Vec::new();
+    let mut arrived: Vec<(String, Replica, &[(BlobId, Blob)])> = Vec::new();
     let mut already = Vec::new();
     for part in &contents.spaces {
         if open.spaces.contains_key(&part.card.space) {
@@ -125,7 +128,7 @@ pub(crate) fn take(file: &[u8], now: u64, open: &mut Open, store: &Store, entrop
         // This device takes the old one's place. The others hear of both
         // from the first file this device sends them.
         replica.remove(part.card.replica, now).map_err(say)?;
-        arrived.push((part.name.clone(), replica));
+        arrived.push((part.name.clone(), replica, &part.files));
     }
     if arrived.is_empty() {
         return Err("Everything in this file is already on this device.".into());
@@ -144,12 +147,18 @@ pub(crate) fn take(file: &[u8], now: u64, open: &mut Open, store: &Store, entrop
     }
 
     let mut list = Vec::new();
-    for (mut name, replica) in arrived {
+    for (mut name, replica, files) in arrived {
         if open.profile.spaces.iter().any(|s| s.name == name) {
             name.push_str(" (moved)");
         }
         let id = replica.space();
         store.save_space(&open.key, &replica, entropy)?;
+        let live = replica.state().live_blobs();
+        for (hash, bytes) in files {
+            if live.contains(hash) && sha256(&[&bytes.0]) == hash.0 {
+                store.write_blob(&open.key, id, *hash, &bytes.0, entropy)?;
+            }
+        }
         list.push(json!({ "id": id.to_string(), "name": name, "shared": !replica.peers().is_empty() }));
         open.spaces.insert(id, replica);
         open.profile.spaces.push(SpaceEntry { id, name, sent: 0, owed_files: 0, owed_changes: 0 });
@@ -220,7 +229,13 @@ fn make(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut imp
         // Another device of the same person, in every space.
         let me = space.person(space.id());
         let welcome = space.admit(&invite, me, now, entropy).map_err(say)?;
-        parts.push(Part { name: name.clone(), card: space.card(), welcome: Blob(welcome) });
+        let files = space
+            .state()
+            .live_blobs()
+            .into_iter()
+            .filter_map(|hash| store.read_blob(&open.key, *id, hash).map(|bytes| (hash, Blob(bytes))))
+            .collect();
+        parts.push(Part { name: name.clone(), card: space.card(), welcome: Blob(welcome), files });
         // Saved before the welcome leaves: it was sealed with this state.
         open.persist(store, entropy, *id)?;
     }

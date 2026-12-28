@@ -4,7 +4,7 @@
 //! Files cross to the interface as base64url text. They are sealed before
 //! they get there, so the interface handles nothing it could read.
 
-use crate::store::{PendingJoin, SpaceEntry, Store};
+use crate::store::{Intake, PendingJoin, Shelf, SpaceEntry, Store};
 use crate::{id_of, text, who, Open, Res};
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
@@ -152,6 +152,7 @@ fn remove_device(args: &Json, now: u64, open: &mut Open, store: &Store, entropy:
 
 /// Make the file that carries this device's changes to everyone else.
 fn send(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut impl Entropy) -> Res<Json> {
+    let key = open.key.clone();
     let space = open.space_mut(args)?;
     if !space.is_member() {
         return Err("This device has been removed from the space.".into());
@@ -159,7 +160,8 @@ fn send(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut imp
     if space.peers().is_empty() {
         return Err("Nobody else is in this space yet.".into());
     }
-    let bundle = space.seal(None, now, entropy);
+    let shelf = Shelf { store, key: &key, space: space.space() };
+    let bundle = space.seal_with(None, now, entropy, &shelf);
     let made = own_changes(space);
     // The key chain has moved on: that is saved before the file goes anywhere.
     let id = id_of(args, "space")?;
@@ -237,12 +239,14 @@ fn open_file(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mu
             let sender = wire::inspect(&bytes).map(|v| v.sender);
             for (id, replica) in open.spaces.iter_mut() {
                 let first = replica.status().iter().any(|s| Some(s.replica) == sender && s.heard.is_none());
-                let receipt = match replica.open(&bytes) {
+                let mut intake = Intake { shelf: Shelf { store, key: &open.key, space: *id }, entropy: &mut *entropy };
+                let receipt = match replica.open_with(&bytes, &mut intake) {
                     Err(ReceiveError::WrongSpace) => continue,
                     Err(e) => return Err(say(e)),
                     Ok(receipt) => receipt,
                 };
                 store.save_space(&open.key, replica, entropy)?;
+                store.sweep(replica);
                 if receipt.applied_total() > 0 {
                     if let Some(entry) = open.profile.spaces.iter_mut().find(|s| s.id == *id) {
                         entry.owed_files += 1;
@@ -257,6 +261,9 @@ fn open_file(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mu
                     "name": name,
                     "from": receipt.sender.map(|r| who(replica, r)),
                     "changes": receipt.applied_total(),
+                    // Attached files that came with it, and those still to come.
+                    "files": receipt.files,
+                    "files_missing": crate::files::missing(store, replica),
                     // Nothing had been heard from the sender before this.
                     "first": first,
                     "waiting": receipt.waiting + receipt.unknown_author,

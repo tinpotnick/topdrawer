@@ -1451,3 +1451,131 @@ fn a_move_that_did_not_happen_is_undone() {
     carry(&mut bobbette, &mut old, &shared);
     assert!(titles(&mut old, &shared).contains(&"Still here".to_string()));
 }
+
+fn attach(shell: &mut Shell<OsEntropy>, space: &str, item: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<String, String> {
+    let args = json!({ "space": space, "item": item, "name": name, "mime": mime, "data": b64(bytes) });
+    shell.call("attach", &args, NOW).map(|done| text(&done["id"]))
+}
+
+fn files_of(shell: &mut Shell<OsEntropy>, space: &str, item: &str) -> Vec<Json> {
+    shell.call("item", &json!({ "space": space, "item": item }), NOW).unwrap()["files"].as_array().unwrap().clone()
+}
+
+fn file_bytes(shell: &mut Shell<OsEntropy>, space: &str, item: &str, file: &str) -> Result<Vec<u8>, String> {
+    let got = shell.call("attached", &json!({ "space": space, "item": item, "file": file }), NOW)?;
+    Ok(topdrawer_core::crypto::b64_decode(got["data"].as_str().unwrap()).unwrap())
+}
+
+/// A file attached to an item is kept sealed on the device, goes to the
+/// others with the next file sent, and goes from both when it is taken off.
+#[test]
+fn a_file_attached_to_an_item_reaches_the_others() {
+    let (a, _b, mut bob, mut bobbette, space) = paired("attach");
+    let item = add(&mut bob, &space, "note", &[("title", "text", "Passport")]);
+    let scan: Vec<u8> = (0..40_000u32).map(|n| (n * 31 % 251) as u8).collect();
+
+    assert!(attach(&mut bob, &space, &item, "empty.jpg", "image/jpeg", b"").unwrap_err().contains("empty"));
+    let huge = vec![0u8; 10 * 1024 * 1024 + 1];
+    assert!(attach(&mut bob, &space, &item, "huge.pdf", "application/pdf", &huge).unwrap_err().contains("10 MB"));
+    let file = attach(&mut bob, &space, &item, "../scans/passport.jpg", "image/jpeg", &scan).unwrap();
+    assert!(attach(&mut bob, &space, &item, "again.jpg", "image/jpeg", &scan).unwrap_err().contains("already attached"));
+
+    let listed = files_of(&mut bob, &space, &item);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["name"], "passport.jpg", "only the name, not where it came from");
+    assert_eq!((listed[0]["size"].as_u64(), &listed[0]["picture"], &listed[0]["here"]), (Some(40_000), &json!(true), &json!(true)));
+    assert_eq!(file_bytes(&mut bob, &space, &item, &file).unwrap(), scan);
+
+    // On the device it is a sealed file: the bytes are not to be found.
+    let on_disk: Vec<_> = std::fs::read_dir(&a.0).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("file-")).collect();
+    assert_eq!(on_disk.len(), 1);
+    let sealed = std::fs::read(on_disk[0].path()).unwrap();
+    assert!(!sealed.windows(64).any(|w| w == &scan[..64]));
+
+    // It survives a lock, and a change of passphrase.
+    bob.call("lock", &json!({}), NOW).unwrap();
+    bob.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap();
+    bob.call("change_passphrase", &json!({ "current": "correct horse", "new": "battery staple" }), NOW).unwrap();
+    assert_eq!(file_bytes(&mut bob, &space, &item, &file).unwrap(), scan);
+
+    // It goes with the next file, and she can open it.
+    let got = carry(&mut bob, &mut bobbette, &space);
+    assert_eq!((got["files"].as_u64(), got["files_missing"].as_u64()), (Some(1), Some(0)));
+    assert_eq!(file_bytes(&mut bobbette, &space, &item, &file).unwrap(), scan);
+    assert_eq!(files_of(&mut bobbette, &space, &item)[0]["here"], true);
+
+    // A document is not a picture: another app will be asked to show it.
+    let pdf = attach(&mut bobbette, &space, &item, "policy.pdf", "application/pdf", b"%PDF-1.4 made up").unwrap();
+    carry(&mut bobbette, &mut bob, &space);
+    let listed = files_of(&mut bob, &space, &item);
+    assert_eq!(listed.iter().map(|f| text(&f["name"])).collect::<Vec<_>>(), ["passport.jpg", "policy.pdf"]);
+    assert_eq!(listed[1]["picture"], false);
+    assert_eq!(file_bytes(&mut bob, &space, &item, &pdf).unwrap(), b"%PDF-1.4 made up");
+
+    // Taken off, it goes from both devices, bytes and all.
+    bob.call("detach", &json!({ "space": space, "item": item, "file": file }), NOW).unwrap();
+    assert_eq!(files_of(&mut bob, &space, &item).len(), 1);
+    assert!(file_bytes(&mut bob, &space, &item, &file).unwrap_err().contains("no longer attached"));
+    carry(&mut bob, &mut bobbette, &space);
+    assert_eq!(files_of(&mut bobbette, &space, &item).len(), 1);
+    let left = |dir: &Dir| std::fs::read_dir(&dir.0).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("file-")).count();
+    assert_eq!((left(&a), left(&_b)), (1, 1));
+    // Deleting the item takes its files too.
+    bob.call("delete_item", &json!({ "space": space, "item": item }), NOW).unwrap();
+    assert_eq!(left(&a), 0);
+}
+
+/// A device that joins later has the item at once and the file after one
+/// exchange: its first file says what it lacks.
+#[test]
+fn a_device_that_joins_later_is_sent_the_files_it_lacks() {
+    let (a, c) = (Dir::new("late-a"), Dir::new("late-c"));
+    let (mut bob, mut tablet) = (a.shell(), c.shell());
+    let space = setup_as(&mut bob, "Bob", "Laptop");
+    setup_as(&mut tablet, "Bob", "Tablet");
+    let item = add(&mut bob, &space, "note", &[("title", "text", "Passport")]);
+    let file = attach(&mut bob, &space, &item, "passport.jpg", "image/jpeg", b"a made-up scan").unwrap();
+
+    pair(&mut bob, &space, &mut tablet, None);
+    assert_eq!(files_of(&mut tablet, &space, &item)[0]["here"], false);
+    assert!(file_bytes(&mut tablet, &space, &item, &file).unwrap_err().contains("has not arrived"));
+    carry(&mut tablet, &mut bob, &space);
+    let got = carry(&mut bob, &mut tablet, &space);
+    assert_eq!(got["files"], 1);
+    assert_eq!(file_bytes(&mut tablet, &space, &item, &file).unwrap(), b"a made-up scan");
+}
+
+/// Attached files are in a backup, go with a move to a new device, and
+/// follow an item to another space.
+#[test]
+fn attached_files_are_backed_up_moved_and_follow_their_item() {
+    let (a, b, c) = (Dir::new("keepf-a"), Dir::new("keepf-b"), Dir::new("keepf-c"));
+    let (mut bob, mut fresh, mut new) = (a.shell(), b.shell(), c.shell());
+    let space = setup_as(&mut bob, "Bob", "Laptop");
+    let item = add(&mut bob, &space, "note", &[("title", "text", "Passport")]);
+    let file = attach(&mut bob, &space, &item, "passport.jpg", "image/jpeg", b"a made-up scan").unwrap();
+
+    // To another space and back in a backup.
+    let other = text(&bob.call("new_space", &json!({ "name": "Papers" }), NOW).unwrap());
+    let moved = text(&bob.call("move_item", &json!({ "space": space, "item": item, "to": other }), NOW).unwrap());
+    assert_eq!(file_bytes(&mut bob, &other, &moved, &file).unwrap(), b"a made-up scan");
+    assert!(std::fs::read_dir(&a.0).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with(&format!("file-{space}"))));
+
+    let words = text(&bob.call("words_new", &json!({}), NOW).unwrap()["words"]);
+    bob.call("words_set", &json!({ "words": words }), NOW).unwrap();
+    let backup = bob.call("backup", &json!({ "where": "a stick" }), NOW).unwrap();
+    setup_as(&mut fresh, "Bob", "Spare");
+    let found = fresh.call("restore_read", &json!({ "data": backup["data"], "words": words }), NOW).unwrap();
+    let ids: Vec<Json> = found.as_array().unwrap().iter().map(|s| s["id"].clone()).collect();
+    let made = fresh.call("restore", &json!({ "data": backup["data"], "words": words, "spaces": ids }), NOW).unwrap();
+    let back = made.as_array().unwrap().iter().map(text).find(|id| !titles(&mut fresh, id).is_empty()).unwrap();
+    assert_eq!(file_bytes(&mut fresh, &back, &moved, &file).unwrap(), b"a made-up scan");
+
+    // And across to a new device.
+    setup_as(&mut new, "Bob", "New phone");
+    let code = new.call("move_start", &json!({}), NOW).unwrap();
+    let file_made = bob.call("move_make", &json!({ "code": code["code"] }), NOW).unwrap();
+    new.call("move_check", &json!({ "code": file_made["code"] }), NOW).unwrap();
+    new.call("open_file", &json!({ "data": file_made["data"] }), NOW).unwrap();
+    assert_eq!(file_bytes(&mut new, &other, &moved, &file).unwrap(), b"a made-up scan");
+}

@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.43 (2026-12-28). Everything here is open to change.
+Status: draft 0.44 (2026-12-28). Everything here is open to change.
 
 ## 1. The idea
 
@@ -130,7 +130,7 @@ Op {
       SetType    { item, type }
       DelItem    { item, seen }              // seen = author's level vector at the time
       AddBlobRef { item, hash, name, size, mime }
-      DelBlobRef { item, hash }
+      DelBlobRef { item, hash, adds[] }  // adds = the attachings the author had seen
       Genesis    { signKey, boxKey, nonce, person, name, device }    // founder's first op
       AddReplica { replica, signKey, boxKey, person, name, device }  // a member admits a newcomer
       DelReplica { replica, upto }           // a member removes a device, §7.5
@@ -201,7 +201,9 @@ arrival order (a CRDT):
   wrote to the item is covered by some deleter's `seen` vector. An edit no
   deleter had seen therefore brings the item back, with all its fields: an
   edit is never lost. The deletion stays visible in history.
-- Attachment refs are an add-wins set.
+- Attachment refs are an add-wins set: taking a file off cancels only the
+  attachings its author had seen, so one made without sight of the removal
+  keeps the file attached (§19).
 - The **losing value of a concurrent write is kept** and flagged. For a password manager, silently discarding one of two concurrent
   password edits is unacceptable; the UI shows "also set to … by Bobbette's
   phone on 3 Dec".
@@ -216,6 +218,8 @@ temporary name and renamed, so a change is saved completely or not at all. It
 is encrypted as a whole (below). At a few kilobytes per space that is simpler
 and no slower than a database. The design in the rest of this section is what
 it should become once attachments make the file large; it is not built.
+Attached files (§19) are kept apart from it, one sealed file each, so the
+replica's own file stays small.
 
 **Encryption at rest.** The file is a sealed file of kind `TDS1` (format in
 §8.2): XChaCha20-Poly1305 under a key that the app will keep in the platform
@@ -445,9 +449,16 @@ wording.
 ### 5.7 Blobs
 
 Ops reference blobs by SHA-256. Blob bytes travel in bundles but are decoupled
-from op sync: a sender may omit them (size cap per transport, user choice) and
-the receiver lists them in `wants` in its next bundle. Large blobs may be split
-across several bundle files; each part is self-describing.
+from op sync: a sender may omit them and the receiver lists them in `wants`
+in its next bundle.
+
+As built (§19): a replica puts a blob in a bundle once, alongside the op
+that attached it, and again whenever a member's `wants` names it. At most
+24 MB of blobs go in one bundle; what does not fit is left to `wants`. A
+blob is kept by the receiver only if an item that is not deleted refers to
+it and its bytes hash to its name. Not built: splitting one blob across
+several bundles (the 10 MB limit on a file makes it unnecessary), and a
+choice for the person about whether to send them.
 
 ## 6. Bundle file format
 
@@ -1192,7 +1203,7 @@ is left is the app, and these gaps:
   the app stays open, and other apps may read it sooner.
 - No reminders (notifications) for renewal dates yet; the app lists what is
   coming up when opened.
-- No attachments (§5.7), and with them no database (§4.4).
+- No database (§4.4). Attachments were added without one (§19).
 - Old history and tombstones are never dropped.
 - No emergency sheet (§8.4): it needs printing and a QR code, so it belongs
   with the app.
@@ -1248,8 +1259,8 @@ Chosen while building the app's first step, open to being overruled:
 - On Android the screen lock is accepted as well as a fingerprint or face;
   there is no separate app passphrase there.
 - Removing the phone's screen lock loses that device's copy (§4.4).
-- Starter types are policy, login, identity document and note; `document`
-  waits for attachments.
+- Starter types are policy, login, identity document and note. Files can
+  be attached to any of them (§19), so no separate `document` type was made.
 
 Chosen while building the app's second step, open to being overruled:
 
@@ -1855,3 +1866,89 @@ order, with the rest below under *Everything else*. Search looks in both.
 - An item that is no longer needed goes to Old as before and is not shown
   as pinned there; if it is reopened, it is pinned again.
 - Moving a pinned item to another space keeps it pinned there.
+
+## 19. Attached files (agreed and built 2026-12-28)
+
+A scan of a policy, a photo of a passport, a PDF from an insurer: a file
+can be attached to any item, and reaches everyone in the space.
+
+**Decided with the user:**
+
+- **10 MB at most for one file**, and 20 files on one item. Files travel
+  inside the files passed between devices, which go by message and email;
+  10 MB keeps those within what mail will carry.
+- **Pictures are shown inside the app; anything else is opened by another
+  app.** A picture never leaves the store. A PDF or other document has no
+  viewer here, so another app is handed an unlocked copy, kept ten minutes.
+- **A file goes with the next file sent**, like any other change, with no
+  step where the others ask for it.
+- **Large pictures are made smaller on the way in**, and **a photo can be
+  taken from inside the app**, so that it never goes to the phone's gallery
+  or its cloud backup.
+
+**How it is kept.** Each attached file is a sealed file of its own beside
+the space's (`file-<space>-<hash>.tds`, kind `TDS1`, under the store key),
+so a change of passphrase re-seals it with the rest (§8.6). The item holds
+the reference: hash, name, size and type (§4.2). Only the last part of a
+file's name is kept, never its folder. When nothing that is not deleted
+refers to a file any more, its bytes are removed from the device.
+
+**How it travels.** §5.7. A device that joins later, or missed the bundle
+that carried a file, has the item and its file's name at once and the bytes
+after one exchange: its next bundle says what it lacks, and the answer
+brings it. Until then the item shows the file as not yet on this device.
+
+**Shrinking.** A JPEG, PNG or WebP picture that is over 1 MB, or longer
+than 2,400 pixels on its longer side, is redrawn at no more than 2,400
+pixels and saved as a JPEG at quality 0.85, if that comes out smaller. That
+keeps a page of small print readable (about 200 dots to the inch on A4) at
+a few hundred kilobytes. The original is not kept. Other kinds of file are
+attached as they are.
+
+**Taking a photo.** The camera is shown in the app, as for scanning a
+code; the frame is taken from the moving picture and treated as above.
+Simple on purpose. Not built: finding the edges of a page, straightening
+or cropping it, several pages into one file, or reading the text.
+
+**Opening.**
+- A picture: read from the store, shown in a panel. *Save or send a copy*
+  is there for the day one is needed elsewhere; that copy is unlocked.
+- Anything else: the platform layer takes the bytes from the store and
+  writes an unlocked copy for another app to show. On Android it goes in
+  the app's cache and is handed over by a content address that only the
+  chosen app is let read; it is removed after ten minutes, when the next
+  file is shared or opened, and at the next start. On a computer it goes
+  in a folder only this person can read, under the app's cache, and is
+  removed after ten minutes, when the next is opened, and at the next
+  start. The other app may keep its own copy; nothing can be done about
+  that, and the guide says so.
+
+**Elsewhere.**
+- **Backup (§8.5)** holds every attached file that is on the device: each
+  is one more part of the archive, kind `TDF1`, sealed under the backup
+  key with the space and hash bound in. A backup made before this still
+  restores, and an older app ignores the new parts. Copies kept by other
+  members (§8.3) do not hold attached files: they travel as ops, where
+  megabytes do not belong.
+- **Moving to a new device (§7.8)**: the move file carries them.
+- **Moving an item to another space (§4.5)**: its files go with it, those
+  that have arrived on this device.
+- **Import and export (§16)**: neither carries attached files. An import
+  lists them as not taken, as before.
+
+**Compatibility.** An app from before this refuses a file from another
+device that contains an attaching, as damaged: it does not know the op.
+Every device in a space must be updated before anyone in it attaches a
+file. There is no version negotiation to make this kinder; at this stage
+there is one household using it.
+
+**Limits, stated plainly.**
+- A file is only as private as the least careful app it is opened with.
+- Removing a file removes it from devices as they hear; it cannot reach a
+  copy someone saved elsewhere.
+- The bytes are not deduplicated between spaces.
+- A device holds every attached file in its spaces. There is no "fetch
+  when needed"; with a 10 MB limit and household use this is judged fine.
+- Found while building this: the Android file provider was told only of
+  the folder for sealed files, so sharing an unsealed export (§16) from a
+  phone would have failed. The folder for unsealed copies is now listed.
