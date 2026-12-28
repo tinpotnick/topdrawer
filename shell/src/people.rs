@@ -33,7 +33,7 @@ pub(crate) fn call(
         "members" => open.space(args).map(|space| members_view(space, open.name(space.space()))),
         "remove_device" => remove_device(args, now, open, store, entropy),
         "send" => send(args, now, open, store, entropy),
-        "open_file" => open_file(args, open, store, entropy),
+        "open_file" => open_file(args, now, open, store, entropy),
         "peek_file" => Ok(peek_file(args, open)),
         _ => return None,
     })
@@ -188,6 +188,7 @@ fn peek_file(args: &Json, open: &Open) -> Json {
     let Some(bytes) = wire::from_any(&raw) else { return not("other") };
     match wire::kind(&bytes) {
         Some(Kind::Welcome) => json!({ "kind": "welcome", "wanted": open.profile.joining.is_some() }),
+        Some(Kind::Move) => json!({ "kind": "move", "wanted": open.profile.moving.is_some() }),
         Some(Kind::Bundle) => {
             let Some(sender) = wire::inspect(&bytes).map(|v| v.sender) else { return not("other") };
             let mine = open.spaces.values().any(|r| r.id() == sender);
@@ -199,7 +200,7 @@ fn peek_file(args: &Json, open: &Open) -> Json {
 }
 
 /// Take in a file from another device: a welcome, or changes.
-fn open_file(args: &Json, open: &mut Open, store: &Store, entropy: &mut impl Entropy) -> Res<Json> {
+fn open_file(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mut impl Entropy) -> Res<Json> {
     const NOT_OURS: &str = "That is not a Top Drawer file.";
     let data = args.get("data").and_then(Json::as_str).ok_or(NOT_OURS)?;
     let raw = b64_decode(data).ok_or(NOT_OURS)?;
@@ -231,6 +232,7 @@ fn open_file(args: &Json, open: &mut Open, store: &Store, entropy: &mut impl Ent
             store.save_profile(&open.key, &open.profile, entropy)?;
             Ok(json!({ "kind": "welcome", "space": id.to_string(), "name": name, "from": from }))
         }
+        Some(Kind::Move) => crate::moving::take(&bytes, now, open, store, entropy),
         Some(Kind::Bundle) => {
             let sender = wire::inspect(&bytes).map(|v| v.sender);
             for (id, replica) in open.spaces.iter_mut() {
@@ -379,7 +381,7 @@ pub(crate) fn qr(text: &str) -> Json {
 
 /// Why a file was refused, in plain words. The core's own reasons are for
 /// developers; none of them reaches the screen.
-fn say(error: ReceiveError) -> String {
+pub(crate) fn say(error: ReceiveError) -> String {
     use ReceiveError::*;
     match error {
         NotABundle => "This is not a Top Drawer file, or it has been damaged on the way.",
@@ -388,7 +390,7 @@ fn say(error: ReceiveError) -> String {
         UnsupportedVersion(_) => "This file cannot be read. It was either damaged on the way, or made by a newer Top Drawer than this one.",
         WrongSpace => "This file is for a space that is not on this device.",
         OwnBundle => "This file was made by this device. It is for the other devices in the space.",
-        UnknownSender(_) => "This file is from a device this one has not heard of yet. Open a file from someone already in the space first.",
+        UnknownSender(_) => "This file is from a device this one has not heard of, and nothing in it shows that someone in the space let it in.",
         Superseded(_) => "This file is older than one already opened from the same device. Nothing in it is new.",
         NoKey(_) => "This file cannot be opened yet. An earlier file from the same device has to be opened first.",
         TooFarAhead(_) => "Too many files from that device have been missed to catch up. Ask for the space to be shared with this device again.",

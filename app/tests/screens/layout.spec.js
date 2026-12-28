@@ -67,7 +67,7 @@ test('what belongs to the device takes everything beside the first column', asyn
   await expect(page.locator('#layer .sheet h2')).toHaveText('This device');
   await expect(page.locator('#list')).toBeHidden();
   await expect(pressed).toHaveText('This device');
-  await expect(page.locator('#layer .sheet .row .title')).toHaveText(['Backup', 'Open a file', 'Import', 'Export', 'Change passphrase', 'Lock', 'About Top Drawer']);
+  await expect(page.locator('#layer .sheet .row .title')).toHaveText(['Backup', 'Open a file', 'Import', 'Export', 'Move to a new device', 'Change passphrase', 'Lock', 'About Top Drawer']);
 
   // What is opened from it still belongs to it.
   await page.click('#layer .sheet .row:has-text("Export")');

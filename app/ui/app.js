@@ -58,7 +58,7 @@ const isWide = () => document.body.classList.contains('wide');
 const BACKUP_SCREENS = ['backup', 'words', 'paper', 'restore'];
 // What belongs to the whole device, not to a space, has the window to
 // itself beside the first column: the list of a space is put away.
-const DEVICE_SCREENS = [...BACKUP_SCREENS, 'join', 'coming'];
+const DEVICE_SCREENS = [...BACKUP_SCREENS, 'join', 'coming', 'move'];
 function setSolo() {
   const alone = !!layer.dataset.menu || DEVICE_SCREENS.includes(history.state?.screen);
   document.body.classList.toggle('solo', isWide() && alone);
@@ -510,7 +510,7 @@ function drawFlow(top, ...parts) {
 
 const screens = {
   home: showHome, item: showItem, edit: showEdit, renew: showRenew, members: showMembers, admit: showAdmit, join: showJoin,
-  backup: showBackup, words: showWords, paper: showPaper, restore: showRestore, coming: showComing,
+  backup: showBackup, words: showWords, paper: showPaper, restore: showRestore, coming: showComing, move: showMove,
 };
 
 function go(screen, params = {}, replace = false) {
@@ -539,6 +539,7 @@ async function render() {
     if (state.screen !== 'words') newWords = null;
     if (state.screen !== 'paper') paper = null;
     if (state.screen !== 'restore') restoring = null;
+    if (state.screen !== 'move') movingOut = null;
     if (wide && state.screen === 'home') drawNothingOpen();
     else await screens[state.screen](state);
     checkInbox();
@@ -792,7 +793,7 @@ function drawSide(state) {
     // "This device" with the other things that are not for every day.
     backupDue() && h('button.side-btn', { 'aria-pressed': String(BACKUP_SCREENS.includes(state.screen) && !layer.dataset.menu), onclick: () => go('backup') }, icon('drawer', 20),
       h('span.name', null, 'Backup'), h('span.alert', null, backupDue())),
-    button('menu', 'This device', deviceMenu, { 'aria-pressed': String(!!layer.dataset.menu || (!backupDue() && BACKUP_SCREENS.includes(state.screen))) }),
+    button('menu', 'This device', deviceMenu, { 'aria-pressed': String(!!layer.dataset.menu || state.screen === 'move' || (!backupDue() && BACKUP_SCREENS.includes(state.screen))) }),
     button('lock', 'Lock', lock),
     h('div.side-who', null, `${overview.person} · ${overview.device}`));
 }
@@ -867,6 +868,20 @@ async function showHome(state = {}) {
       h('span.text', null, h('strong', null, 'Joining a space'),
         h('span', null, overview.joining.from ? `Waiting for the file from ${overview.joining.from.person}.` : 'Not finished yet.')),
       h('span.go', null, 'Continue')),
+    overview.moving && h('button.nudge', { onclick: () => go('move') }, glyph('device'),
+      h('span.text', null, h('strong', null, 'Moving from another device'),
+        h('span', null, overview.moving.scanned ? 'Waiting for the file from the old device.' : 'Not finished yet.')),
+      h('span.go', null, 'Continue')),
+    overview.moved && h('button.nudge.warn', { onclick: () => go('move') }, glyph('device'),
+      h('span.text', null, h('strong', null, `This device was moved to ${overview.moved.device}`),
+        h('span', null, 'Once the new device has everything, clear this one.')),
+      h('span.go', null, 'Finish')),
+    // A device with nothing on it yet may be taking over from another.
+    !overview.moving && !overview.moved && !overview.joining && overview.spaces.length === 1 && !shared && list.items.length === 0
+      && h('button.nudge', { onclick: () => go('move') }, glyph('device'),
+        h('span.text', null, h('strong', null, 'Had Top Drawer on another device?'),
+          h('span', null, 'Bring everything across from it in one go.')),
+        h('span.go', null, 'Move')),
     !space.member && h('div.nudge.warn', null,
       h('span.text', null, h('strong', null, 'This device was removed from this space'),
         h('span', null, 'It keeps what it already had. Nothing new will arrive, and changes made here go nowhere.'))),
@@ -1126,6 +1141,11 @@ function deviceMenu() {
       h('button.row', { onclick: takeOut }, glyph('send'),
         h('span.text', null, h('div.title', null, 'Export'),
           h('div.sub.wrap', null, 'A file another password app can read.'))),
+      h('button.row', { onclick: () => go('move') }, glyph('device'),
+        h('span.text', null, h('div.title', null, 'Move to a new device'),
+          h('div.sub.wrap', null, overview.moved ? `Moved to ${overview.moved.device}. Not finished yet.`
+            : overview.moving ? 'Not finished yet.'
+            : 'A new phone or computer takes over from an old one, with everything on it.'))),
       !deviceLock && h('button.row', { onclick: changePassphrase }, glyph('login'),
         h('span.text', null, h('div.title', null, 'Change passphrase'),
           h('div.sub.wrap', null, 'The one you type to unlock Top Drawer on this device.'))),
@@ -1300,6 +1320,18 @@ async function takeIn(data, fromDownloads = null) {
   localStorage.setItem('space', got.space);
   history.replaceState({ screen: 'home' }, '');
   await render();
+  if (got.kind === 'move') {
+    const shared = got.spaces.filter((s) => s.shared);
+    sheet('Everything is here',
+      h('p', null, `This device has taken over from ${got.from.device}: ${got.spaces.map((s) => s.name).join(', ')}.`),
+      got.already.length > 0 && h('p.small', null, `Already on this device, and left as it was: ${got.already.join(', ')}.`),
+      shared.length > 0 && h('p', null, `One more step. The others in ${shared.map((s) => s.name).join(' and ')} do not know about this device yet. Send them a file from ${shared.length === 1 ? 'that space' : 'each of those spaces'}, and they will.`),
+      h('p.soft.small', null, `Then, on ${got.from.device}, choose “Clear this device”.`),
+      binButton(fromDownloads),
+      shared.length === 1 && h('button.btn.primary.wide', { onclick: () => { closeSheet(); sendChanges(overview.spaces.find((s) => s.id === shared[0].id)); } }, icon('send', 18), 'Send a file now'),
+      h(`button.btn.wide${shared.length === 1 ? '.quiet' : '.primary'}`, { onclick: closeSheet }, shared.length === 1 ? 'Later' : 'Done'));
+    return;
+  }
   if (got.kind === 'welcome') {
     const space = overview.spaces.find((s) => s.id === got.space);
     sheet(`You are in`,
@@ -1924,6 +1956,151 @@ async function showJoin() {
     h('button.btn.primary.wide', { onclick: openFile }, icon('receive', 18), 'Open the file'),
     h('button.btn.wide', { onclick: async () => { await call('join_start', { fresh: true }); render(); } }, 'Start again with a new code'),
     cancel);
+}
+
+// ---- moving to a new device (SPEC.md §7.8) ----------------------------------
+
+// On the old device, while the steps are under way. The file is held only
+// while this screen is open.
+let movingOut = null;
+
+async function showMove(state) {
+  const bar = (title) => h('header.bar', null,
+    h('button.icon-btn', { 'aria-label': 'Back', onclick: () => history.back() }, icon('back')),
+    h('span.title.grow', null, title));
+
+  // The new device: show our code, scan theirs, open the file.
+  if (overview.moving) {
+    const m = overview.moving;
+    const top = (step) => flowTop('Move to this device', step, ['Show this code', 'Scan the old device’s code', 'Open the file']);
+    const cancel = h('button.btn.wide.quiet', { onclick: () => confirmSheet('Stop the move?', 'The code shown here stops working. Nothing has changed on the old device. You can start again at any time.', 'Stop',
+      async () => { await call('move_cancel'); go('home', {}, true); }) }, 'Stop the move');
+    if (!m.scanned && !state.scan) {
+      drawFlow(top(0),
+        h('p', null, 'Have the old device beside you. On it, open Top Drawer, press ☰ (or “This device”), then “Move to a new device”, and choose “This is the old device”. Scan this with it.'),
+        qrCode(m.qr, 'This device’s code'),
+        copyCode(m.code),
+        h('button.btn.primary.wide', { onclick: () => go('move', { scan: true }) }, 'The old device has scanned it'),
+        cancel);
+      return;
+    }
+    if (!m.scanned) {
+      drawFlow(top(1),
+        h('p', null, 'The old device now shows a code of its own. Scan it, so this device knows which file to trust.'),
+        codeEntry('The old device’s code', 'Continue', async (code) => {
+          await call('move_check', { code });
+          history.replaceState({ screen: 'move' }, '');
+          render();
+        }),
+        cancel);
+      return;
+    }
+    drawFlow(top(2),
+      h('p', null, 'The old device has made one file with everything in it. Send it to this device any way you like, then open it here. It works only on this device.'),
+      h('button.btn.primary.wide', { onclick: openFile }, icon('receive', 18), 'Open the file'),
+      h('button.btn.wide', { onclick: async () => { await call('move_start', { fresh: true }); history.replaceState({ screen: 'move' }, ''); render(); } }, 'Start again with a new code'),
+      cancel);
+    return;
+  }
+
+  // The old device: scan their code, check what goes, show ours and send.
+  if (state.from) {
+    if (!movingOut) movingOut = {};
+    const m = movingOut;
+    const top = (step) => flowTop('Move to a new device', step, ['Scan the new device’s code', 'Check what goes', 'Show this code', 'Send the file']);
+    if (!m.read) {
+      drawFlow(top(0),
+        h('p', null, 'Have the new device beside you. On it, set up Top Drawer, press ☰ (or “This device”), then “Move to a new device”, and choose “This is the new device”. It shows a code.'),
+        codeEntry('The new device’s code', 'Continue', async (code) => {
+          m.read = await call('move_read', { code });
+          m.invite = code;
+          render();
+        }));
+      return;
+    }
+    if (!m.done) {
+      const errorLine = h('p.error');
+      const move = h('button.btn.primary.wide', { onclick: async () => {
+        move.disabled = true;
+        try { m.done = await call('move_make', { code: m.invite }); render(); } catch (err) { errorLine.textContent = String(err); move.disabled = false; }
+      } }, `Move everything to ${m.read.device}`);
+      drawFlow(top(1),
+        h('div.item-head', null, glyph('device'),
+          h('div', null, h('h1', null, m.read.device), h('p.soft.small', null, `Says it belongs to ${m.read.person}`))),
+        h('p', null, 'It will get everything on this device:'),
+        h('div.card', null, m.read.spaces.map((sp) => h('div.row', null, glyph('drawer'),
+          h('span.text', null, h('div.title', null, sp.name),
+            h('div.sub.wrap', null, sp.shared ? 'Shared. It takes this device’s place with the others.' : 'On this device alone.'))))),
+        m.read.left.length > 0 && h('p.small', null, `Not moved, because this device was removed from ${m.read.left.length === 1 ? 'it' : 'them'}: ${m.read.left.join(', ')}.`),
+        h('p.soft.small', null, 'Only do this for a device that is yours. Afterwards this device is to be cleared.'),
+        errorLine, move);
+      return;
+    }
+    const send = async () => {
+      try {
+        m.said = await sendFile(`move-${stamp()}.topdrawer`, m.done.data);
+        m.sent = true;
+        render();
+      } catch (err) {
+        toast(String(err));
+      }
+    };
+    drawFlow(top(m.sent ? 4 : 2),
+      h('p', null, `Scan this with ${m.done.to.device}.`),
+      qrCode(m.done.qr, 'This device’s code'),
+      copyCode(m.done.code),
+      h('p', null, 'Then send it the file, any way you like. Only that device can open it.'),
+      h(`button.btn.wide${m.sent ? '' : '.primary'}`, { onclick: send }, icon('send', 18), m.sent ? 'Send the file again' : 'Send the file'),
+      m.sent && m.said && h('p.small', null, m.said),
+      m.sent && m.said && fileActions(),
+      m.sent && h('button.btn.primary.wide', { onclick: () => { movingOut = null; go('move', {}, true); } }, 'Done'),
+      h('p.soft.small', null, `When ${m.done.to.device} shows everything, come back here and clear this device.`));
+    return;
+  }
+
+  // The old device, once the file has been made.
+  if (overview.moved) {
+    const to = overview.moved.device;
+    const clear = () => confirmSheet('Clear this device?',
+      `Everything Top Drawer keeps on this device is removed for good. Only do this once ${to} shows everything.`,
+      'Clear this device', async () => {
+        if (phoneReminders) await platform('set_reminders', { items: '[]' }).catch(() => {});
+        await call('erase');
+        localStorage.clear();
+        remindersSet = '';
+        history.replaceState({ screen: 'home' }, '');
+        setTimeout(start);
+      });
+    const undo = () => confirmSheet('The move did not happen?',
+      `Only if ${to} did not get everything. The file made for it stops working, and this device carries on as before.`,
+      'Carry on with this device', async () => { await call('move_undo'); toast('This device carries on as before.'); render(); });
+    draw(bar('Move to a new device'),
+      h('h1', null, `Moved to ${to}`),
+      h('p.lead', null, `The file for ${to} was made ${ago(overview.moved.at)}.`),
+      h('p', null, `Open the file on ${to}. When it shows everything, clear this device: it is no longer needed, and the others will stop accepting what it sends.`),
+      h('div.flow', null,
+        h('button.btn.danger.wide', { onclick: clear }, 'Clear this device'),
+        h('button.btn.wide', { onclick: () => go('move', { from: true }, true) }, 'Make the file again'),
+        h('button.btn.wide.quiet', { onclick: undo }, 'The move did not happen')));
+    return;
+  }
+
+  // Which end of the move is this?
+  const errorLine = h('p.error');
+  draw(bar('Move to a new device'),
+    h('h1', null, 'Move to a new device'),
+    h('p.lead', null, 'A new phone or computer takes over from an old one: every space, and your place in the ones you share. You need both devices with you.'),
+    h('div.card', null,
+      h('button.row', { onclick: () => go('move', { from: true }, true) }, glyph('send'),
+        h('span.text', null, h('div.title', null, 'This is the old device'),
+          h('div.sub.wrap', null, 'What is here goes to the new one.'))),
+      h('button.row', { onclick: async () => {
+        try { await call('move_start'); go('move', {}, true); } catch (err) { errorLine.textContent = String(err); }
+      } }, glyph('receive'),
+        h('span.text', null, h('div.title', null, 'This is the new device'),
+          h('div.sub.wrap', null, 'What is on the old one comes here.')))),
+    errorLine,
+    h('p.soft.small', null, 'If the old device is lost or broken, this cannot be used. Join your shared spaces again from someone who has them, and bring back anything that was yours alone from a backup.'));
 }
 
 function pickType(space) {

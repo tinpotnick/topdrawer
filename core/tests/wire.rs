@@ -209,15 +209,59 @@ fn newcomer_reaches_members_it_has_not_met() {
     assert_eq!(tablet.state().item(iid(8)).unwrap().value("note"), Some(&text("still unaware")));
 
     // The welcome told the tablet about her, so its first bundle has a key
-    // for her. She cannot use it until she has heard the tablet was admitted.
+    // for her. It also carries the op that let the tablet in, signed by a
+    // member she knows, so she can open it without waiting to be told by
+    // someone else: that is what lets a device take over from one that is
+    // gone (SPEC.md §7.8).
     tablet.set_field(iid(7), "note", text("from the tablet"), 22);
     let early = tablet.seal(None, 22, &mut w.e);
     assert_eq!(wire::inspect(&early).unwrap().keys_for.len(), 2);
-    assert_eq!(w.bet.open(&early), Err(ReceiveError::UnknownSender(tablet.id())));
-    let from_phone = w.bob.seal(None, 23, &mut w.e);
-    w.bet.open(&from_phone).unwrap();
     w.bet.open(&early).unwrap();
+    assert!(w.bet.peers().contains(&tablet.id()));
     assert_eq!(w.bet.state().item(iid(7)).unwrap().value("note"), Some(&text("from the tablet")));
+}
+
+#[test]
+fn a_stranger_is_not_heard_out_by_claiming_to_have_been_let_in() {
+    let mut w = world();
+    // A device nobody admitted, with its own key, makes a file addressed to
+    // the space and to her. She has no reason to believe any of it.
+    let mut e = Rng::seeded(77);
+    let mut eve = Replica::found("Eve", "laptop", 1, &mut e);
+    eve.set_field(iid(1), "note", text("evil"), 10);
+    let before = w.bet.state().clone();
+    let mut theirs = eve.bundle(None, 12);
+    theirs.space = w.bet.space();
+    assert_eq!(w.bet.receive(&theirs), Err(ReceiveError::UnknownSender(eve.id())));
+    assert_eq!(w.bet.state(), &before);
+
+    // A device let in by Bob, whose file has been altered on the way.
+    let mut tablet = join(&mut w.bob, "Bob", "tablet", 20, &mut w.e);
+    tablet.set_field(iid(7), "note", text("from the tablet"), 22);
+    let mut file = tablet.seal(None, 22, &mut w.e);
+    let last = file.len() - 1;
+    file[last] ^= 1;
+    assert_eq!(w.bet.open(&file), Err(ReceiveError::UnknownSender(tablet.id())));
+    assert_eq!(w.bet.state(), &before);
+    assert!(!w.bet.peers().contains(&tablet.id()));
+}
+
+#[test]
+fn a_move_file_opens_only_for_the_device_that_showed_the_code() {
+    let mut w = world();
+    let new = Joining::new("Bob", "New phone", &mut w.e);
+    let other = Joining::new("Eve", "Phone", &mut w.e);
+    let file = wire::seal_move(new.invite(), b"everything", &mut w.e);
+    assert_eq!(wire::kind(&file), Some(wire::Kind::Move));
+    assert!(!contains(&file, b"everything"));
+    assert_eq!(new.open_move(&file).unwrap(), b"everything");
+    assert!(other.open_move(&file).is_err());
+    // The check the old device shows changes with any byte of the file.
+    let mut altered = file.clone();
+    let last = altered.len() - 1;
+    altered[last] ^= 1;
+    assert_ne!(wire::move_check(&file), wire::move_check(&altered));
+    assert!(new.open_move(&altered).is_err());
 }
 
 #[test]

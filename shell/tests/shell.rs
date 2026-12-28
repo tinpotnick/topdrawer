@@ -1332,3 +1332,122 @@ fn a_very_long_detail_is_kept_and_the_store_opens_again() {
     let mut other_again = other_dir.shell();
     assert_eq!(other_again.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap()["state"], "open");
 }
+
+/// A new phone takes over from an old device: one code each way and one
+/// file bring every space across, and the others accept the new device
+/// from its own first file, with nothing sent by the old one.
+#[test]
+fn moving_everything_to_a_new_device() {
+    let (_a, _b, mut old, mut bobbette, shared) = paired("move");
+    let c = Dir::new("move-c");
+    let mut new = c.shell();
+    setup_as(&mut new, "Bob", "New phone");
+
+    // A space of his own, and something in the shared one she has not had.
+    let own = text(&old.call("new_space", &json!({ "name": "Work" }), NOW).unwrap());
+    add(&mut old, &own, "note", &[("title", "text", "Door code"), ("notes", "secret", "4471")]);
+    add(&mut old, &shared, "note", &[("title", "text", "Not yet sent")]);
+    assert_eq!(old.call("erase", &json!({}), NOW).unwrap_err(), "Only a device that has been moved to another can be cleared.");
+
+    // The new device shows a code. It is not one for joining a single space.
+    let code = new.call("move_start", &json!({}), NOW).unwrap();
+    assert!(text(&code["code"]).starts_with("tdmove:1:"));
+    assert!(code["qr"].as_array().unwrap().len() <= 57);
+    assert_eq!(new.call("overview", &json!({}), NOW).unwrap()["moving"]["code"], code["code"]);
+    assert!(old.call("admit_read", &json!({ "space": shared, "code": code["code"] }), NOW).is_err());
+    let joining = new.call("join_start", &json!({}), NOW).unwrap();
+    assert!(old.call("move_read", &json!({ "code": joining["code"] }), NOW).unwrap_err().contains("joining one space"));
+    new.call("join_cancel", &json!({}), NOW).unwrap();
+
+    // The old device says what will go, then makes the file and its code.
+    let read = old.call("move_read", &json!({ "code": code["code"] }), NOW).unwrap();
+    assert_eq!(read["device"], "New phone");
+    assert_eq!(read["spaces"], json!([{ "name": "Mine", "shared": true }, { "name": "Work", "shared": false }]));
+    let made = old.call("move_make", &json!({ "code": code["code"] }), NOW).unwrap();
+    assert_eq!(made["spaces"], 2);
+    assert_eq!(old.call("overview", &json!({}), NOW).unwrap()["moved"]["device"], "New phone");
+    let peek = new.call("peek_file", &json!({ "data": made["data"] }), NOW).unwrap();
+    assert_eq!(peek, json!({ "kind": "move", "wanted": true }));
+    assert_eq!(bobbette.call("peek_file", &json!({ "data": made["data"] }), NOW).unwrap()["wanted"], false);
+
+    // The file is not opened until the old device's code has been scanned,
+    // and only the file made with that code will do.
+    assert!(new.call("open_file", &json!({ "data": made["data"] }), NOW).unwrap_err().contains("Scan the code the old device shows"));
+    assert!(new.call("move_check", &json!({ "code": code["code"] }), NOW).unwrap_err().contains("this device shows"));
+    let again = old.call("move_make", &json!({ "code": code["code"] }), NOW).unwrap();
+    new.call("move_check", &json!({ "code": made["code"] }), NOW).unwrap();
+    assert!(new.call("open_file", &json!({ "data": again["data"] }), NOW).unwrap_err().contains("not the file the old device made"));
+    assert!(bobbette.call("open_file", &json!({ "data": made["data"] }), NOW).unwrap_err().contains("not waiting"));
+
+    let got = new.call("open_file", &json!({ "data": made["data"] }), NOW).unwrap();
+    assert_eq!(got["kind"], "move");
+    assert_eq!(got["from"], json!({ "person": "Bob", "device": "Laptop" }));
+    assert_eq!(got["spaces"].as_array().unwrap().len(), 2);
+
+    // Everything is there, under the old device's names; the empty space
+    // the new device started with has made way.
+    let overview = new.call("overview", &json!({}), NOW).unwrap();
+    let names: Vec<String> = overview["spaces"].as_array().unwrap().iter().map(|s| text(&s["name"])).collect();
+    assert_eq!(names, ["Mine", "Work"]);
+    assert_eq!(overview["moving"], Json::Null);
+    assert_eq!(titles(&mut new, &own), ["Door code"]);
+    assert!(titles(&mut new, &shared).contains(&"Not yet sent".to_string()));
+    // The space that was his alone is his alone again: the old device is out.
+    assert_eq!(space_of(&mut new, &own)["devices"], 1);
+    assert_eq!(space_of(&mut new, &shared)["devices"], 2);
+    assert!(space_of(&mut new, &shared)["to_send"].as_u64().unwrap() > 0, "the others are still to be told");
+    // It survives a lock.
+    new.call("lock", &json!({}), NOW).unwrap();
+    new.call("unlock", &json!({ "passphrase": "correct horse" }), NOW).unwrap();
+    assert_eq!(titles(&mut new, &own), ["Door code"]);
+
+    // She has heard nothing of the new phone, and opens its file all the same.
+    let told = carry(&mut new, &mut bobbette, &shared);
+    assert_eq!(told["kind"], "changes");
+    assert_eq!(told["removed"].as_array().unwrap().len(), 1);
+    assert!(titles(&mut bobbette, &shared).contains(&"Not yet sent".to_string()));
+    let members = bobbette.call("members", &json!({ "space": shared }), NOW).unwrap();
+    let bob = members["people"].as_array().unwrap().iter().find(|p| p["name"] == "Bob").unwrap();
+    assert_eq!(bob["devices"].as_array().unwrap().len(), 1);
+    assert_eq!(bob["devices"][0]["device"], "New phone");
+    assert_eq!(members["removed"][0]["device"], "Laptop");
+    // And the two carry on as before.
+    add(&mut bobbette, &shared, "note", &[("title", "text", "From her")]);
+    carry(&mut bobbette, &mut new, &shared);
+    assert!(titles(&mut new, &shared).contains(&"From her".to_string()));
+    // What the old device sends now is refused.
+    let late = old.call("send", &json!({ "space": shared }), NOW).unwrap();
+    assert!(bobbette.call("open_file", &json!({ "data": late["data"] }), NOW).unwrap_err().contains("removed"));
+
+    // The old device is cleared, and is as it was before set-up.
+    assert_eq!(old.call("erase", &json!({}), NOW).unwrap()["state"], "new");
+    assert_eq!(a_fresh_look(&_a), "new");
+}
+
+fn a_fresh_look(dir: &Dir) -> String {
+    text(&dir.shell().call("status", &json!({}), NOW).unwrap()["state"])
+}
+
+/// The file never reached the new device: the old one carries on, and the
+/// device it let in is taken out again.
+#[test]
+fn a_move_that_did_not_happen_is_undone() {
+    let (_a, _b, mut old, mut bobbette, shared) = paired("unmove");
+    let c = Dir::new("unmove-c");
+    let mut new = c.shell();
+    setup_as(&mut new, "Bob", "New phone");
+    let code = new.call("move_start", &json!({}), NOW).unwrap();
+    old.call("move_make", &json!({ "code": code["code"] }), NOW).unwrap();
+    assert_eq!(space_of(&mut old, &shared)["devices"], 3);
+
+    old.call("move_undo", &json!({}), NOW).unwrap();
+    assert_eq!(old.call("overview", &json!({}), NOW).unwrap()["moved"], Json::Null);
+    assert_eq!(space_of(&mut old, &shared)["devices"], 2);
+    assert!(old.call("erase", &json!({}), NOW).is_err());
+    // The other person's device agrees, and the old one is still in.
+    carry(&mut old, &mut bobbette, &shared);
+    assert_eq!(space_of(&mut bobbette, &shared)["devices"], 2);
+    add(&mut bobbette, &shared, "note", &[("title", "text", "Still here")]);
+    carry(&mut bobbette, &mut old, &shared);
+    assert!(titles(&mut old, &shared).contains(&"Still here".to_string()));
+}
