@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.47 (2026-12-28). Everything here is open to change.
+Status: draft 0.48 (2026-12-28). Everything here is open to change.
 
 ## 1. The idea
 
@@ -2010,8 +2010,8 @@ a letter. A plain photo of a page includes the table, is seen at an angle
 and is grey where it should be white. The user asked for scanning as part
 of attaching, and called it important.
 
-**What it does.** "Scan a document", beside "Take a photo" and "Attach a
-file", wherever files are added.
+**What it does.** "Use the camera", beside "Attach a file", wherever files
+are added.
 
 1. **A picture**, from the camera inside the app (never the device's
    gallery), or one already on the device where there is no camera.
@@ -2038,7 +2038,7 @@ file", wherever files are added.
    colour (the default); black and white; or as it was taken. What it will
    look like is shown before anything is attached.
 6. **Several pages** are taken one after another. Each page is attached as
-   a picture of its own, named `scan-<time>-page-<n>.jpg`.
+   a picture of its own.
 
 **Decisions.**
 
@@ -2056,13 +2056,30 @@ file", wherever files are added.
   other. The picture it was made from is held in memory until the scan is
   attached or abandoned, and nowhere else.
 
+- **One way in for the camera** (decided with the user after trying it):
+  "Use the camera", beside "Attach a file". There was a separate "Take a
+  photo", which opened the same camera; the user could see no reason for
+  it. The reason was things that are not pages (a boiler's label, a
+  ring), which the scanner would spoil by whitening. So the button went
+  and the ability stayed: where no page is found the picture starts as a
+  plain photo, all of it and as it was taken, attached in one press; and
+  "Use the whole picture" also sets it to as-taken unless the person has
+  already chosen a look. A picture left that way is named `photo-<time>`,
+  any other `scan-<time>`; several in one go end `-1`, `-2`.
+- **It says it is working** before a page is made, and the buttons are
+  put out of use, because that step can take a second or two on a slow
+  phone (asked for by the user: safer even if it only flickers).
+- **Slow phones.** The live look paces itself to about a fifth of the
+  device's time, and the preview is made from a small copy. Tried on a
+  Samsung S23 Ultra only.
+
 **Not built.** Reading the words in a scan. Taking the picture by itself
 when the page is steady. Several pages in one file.
 
 ### 19.2 Files while an item is being written (built 2026-12-28)
 
 The form for a new item, and for editing one, has the same Files section
-with the same three ways in. The user found a new item with nowhere to add
+with the same ways in. The user found a new item with nowhere to add
 a file, and took it that files could not be added at all. A file chosen
 there waits in memory, shown as "Attached when you save", and is attached
 after the item is saved. If one will not attach, the item is still saved

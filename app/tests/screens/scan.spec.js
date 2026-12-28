@@ -67,9 +67,9 @@ test('a page is found in a photo, pulled square, cleaned and attached', async ({
   await signIn(page, mine, 'Bob', 'Phone');
   await page.click('.row:has(.title:text-is("Passport"))');
 
-  await page.click('text=Scan a document');
+  await page.click('text=Use the camera');
   await give(page, await photo(page));
-  await expect(page.locator('.sheet')).toContainText('Check the four corners');
+  await expect(page.locator('.sheet')).toContainText('A page was found');
   const found = await corners(page);
   PAGE.forEach(([x, y], i) => {
     expect(Math.abs(found[i][0] - x / SIZE[0])).toBeLessThan(0.02);
@@ -83,10 +83,10 @@ test('a page is found in a photo, pulled square, cleaned and attached', async ({
     window.saidWorking = false;
     new MutationObserver(() => {
       const line = document.querySelector('.sheet .working');
-      if (line?.textContent === 'Working on the page.' && document.querySelector('.sheet .btn.primary')?.disabled) window.saidWorking = true;
+      if (line?.textContent === 'Working on the picture.' && document.querySelector('.sheet .btn.primary')?.disabled) window.saidWorking = true;
     }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
   });
-  await page.click('text=Attach this page');
+  await page.click('text=Attach this picture');
   await expect(page.locator('.files .row .title')).toHaveText([/^scan-.*\.jpg$/]);
   expect(await page.evaluate(() => window.saidWorking)).toBe(true);
   const kept = (await mine.call('item', { space, item })).files[0];
@@ -108,23 +108,24 @@ test('a page is found in a photo, pulled square, cleaned and attached', async ({
   for (const part of await colourAt(page, 0.5, 0.345)) expect(part).toBeLessThan(90);
 });
 
-test('several pages are scanned in one go, and a page that cannot be found is set by hand', async ({ page, device }) => {
+test('several are taken in one go, and where no page is found it starts as a plain photo', async ({ page, device }) => {
   const mine = await device();
   const space = await mine.setUp('Bob', 'Phone');
   await mine.add(space, 'note', { title: 'Tenancy' });
   await signIn(page, mine, 'Bob', 'Phone');
   await page.click('.row:has(.title:text-is("Tenancy"))');
 
-  await page.click('text=Scan a document');
+  await page.click('text=Use the camera');
   await give(page, await photo(page));
-  await page.click('text=Add another page');
+  await page.click('button:has-text("Add another")');
 
   // The second picture has no page to find: the corners start at the
   // picture's own, and can be moved with the keyboard as well as dragged.
-  await expect(page.locator('.sheet h2')).toHaveText('Page 2');
+  await expect(page.locator('.sheet h2')).toHaveText('Picture 2');
   await give(page, await photo(page, false));
-  await expect(page.locator('.sheet')).toContainText('could not be found');
+  await expect(page.locator('.sheet')).toContainText('No page was found');
   expect(await corners(page)).toEqual([[0, 0], [1, 0], [1, 1], [0, 1]]);
+  await expect(page.locator('select[aria-label="How it should look"]')).toHaveValue('colour');
   await page.focus('button[aria-label="Top left corner"]');
   await page.keyboard.press('Shift+ArrowRight');
   await page.keyboard.press('Shift+ArrowDown');
@@ -133,8 +134,8 @@ test('several pages are scanned in one go, and a page that cannot be found is se
   expect(moved[1]).toBeGreaterThan(0.04);
   await page.selectOption('select[aria-label="How it should look"]', 'grey');
 
-  await page.click('text=Attach 2 pages');
-  await expect(page.locator('.files .row .title')).toHaveText([/^scan-.*-page-1\.jpg$/, /^scan-.*-page-2\.jpg$/]);
+  await page.click('text=Attach 2 pictures');
+  await expect(page.locator('.files .row .title')).toHaveText([/^scan-.*-1\.jpg$/, /^scan-.*-2\.jpg$/]);
 });
 
 test('a new item takes files before it is saved', async ({ page, device }) => {
@@ -147,7 +148,7 @@ test('a new item takes files before it is saved', async ({ page, device }) => {
   await page.fill('form.edit [aria-label="Title"]', 'Boiler');
 
   // Every way of adding a file is offered while the item is being written.
-  await expect(page.locator('form.edit .files .pair button')).toHaveText(['Scan a document', 'Take a photo', 'Attach a file']);
+  await expect(page.locator('form.edit .files .pair button')).toHaveText(['Use the camera', 'Attach a file']);
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('text=Attach a file')]);
   await chooser.setFiles({ name: 'manual.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 made up') });
   const [again] = await Promise.all([page.waitForEvent('filechooser'), page.click('text=Attach a file')]);
@@ -191,7 +192,7 @@ test('the page is outlined in what the camera sees, before the picture is taken'
   }, [PAGE, SIZE]);
   await signIn(page, mine, 'Bob', 'Phone');
   await page.click('.row:has(.title:text-is("Passport"))');
-  await page.click('text=Scan a document');
+  await page.click('text=Use the camera');
 
   await expect(page.locator('.sheet')).toContainText('Page found');
   const points = (await page.locator('.live-frame polygon').getAttribute('points')).split(' ').map((p) => p.split(',').map(Number));
@@ -208,4 +209,21 @@ test('the page is outlined in what the camera sees, before the picture is taken'
     expect(Math.abs(found[i][0] - x / SIZE[0])).toBeLessThan(0.02);
     expect(Math.abs(found[i][1] - y / SIZE[1])).toBeLessThan(0.02);
   });
+});
+
+test('a picture with no page in it is attached as a photo, in one press', async ({ page, device }) => {
+  const mine = await device();
+  const space = await mine.setUp('Bob', 'Phone');
+  await mine.add(space, 'note', { title: 'Boiler' });
+  await signIn(page, mine, 'Bob', 'Phone');
+  await page.click('.row:has(.title:text-is("Boiler"))');
+  await page.click('text=Use the camera');
+  await give(page, await photo(page, false));
+  await page.click('text=Attach this picture');
+  await expect(page.locator('.files .row .title')).toHaveText([/^photo-.*\.jpg$/]);
+  // Left as it was: the dark table is still dark, and all of it is there.
+  await page.click('button[aria-label^="Open photo-"]');
+  const [w, h] = await page.locator('img.attached').evaluate(async (img) => { await img.decode(); return [img.naturalWidth, img.naturalHeight]; });
+  expect(Math.abs(w / h - SIZE[0] / SIZE[1])).toBeLessThan(0.01);
+  for (const part of await colourAt(page, 0.5, 0.5)) expect(part).toBeLessThan(90);
 });

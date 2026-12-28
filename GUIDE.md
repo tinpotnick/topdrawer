@@ -208,39 +208,40 @@ have files attached. Look for **Files** on the item, or on the form while
 you are adding or editing one. On the form, a file you add is attached when
 you press **Save**.
 
-- **Scan a document** is for a page: a passport, a policy, a letter. It
-  is described below.
-- **Take a photo** is for anything else, such as the label on a boiler.
+- **Use the camera** takes a picture inside Top Drawer. A page, such as
+  a passport, a policy or a letter, is scanned: cut out, straightened and
+  made easy to read. Anything else, such as the label on a boiler, is kept
+  as a plain photo.
 - **Attach a file** lets you choose one from the device.
 
-The camera is used inside Top Drawer. A scan or a photo is kept only in
-Top Drawer: it does not go to your phone's gallery or anywhere your photos
-are backed up to.
+A picture taken this way is kept only in Top Drawer: it does not go to your
+phone's gallery or anywhere your photos are backed up to.
 
-### Scanning a document
+### Using the camera
 
-1. Lay the page flat on something darker than it, such as a table, in good
-   light. Press **Scan a document** and fit the whole page in. A line
-   appears round the page as Top Drawer finds it, and follows it as you
-   move. When the line is round the whole page, press **Take the
-   picture**. If no line appears you can still take it, and set the
-   corners yourself in the next step.
-2. Top Drawer shows the picture with a line round the page and a round
-   handle on each corner. **Check each handle sits on a corner of the
-   page**, and drag any that do not. Top Drawer finds the page by looking
-   for something light on something dark; on a pale table or in poor light
-   it can miss, and it says so when it cannot find the page at all.
-3. Below the picture is how the scan will look: straightened, with the
-   table gone. **How it should look** changes it between white paper with
-   dark ink, black and white, and as it was taken.
-4. Press **Attach this page**. For a document of several pages, press **Add
-   another page** instead and carry on; each page is attached as a picture
-   of its own.
+1. Press **Use the camera**. For a page, lay it flat on something darker
+   than it, such as a table, in good light, and fit the whole page in. A
+   line appears round the page as Top Drawer finds it, and follows it as
+   you move. Press **Take the picture**.
+2. Top Drawer shows the picture.
+   - **If it found a page**, there is a line round it with a round handle
+     on each corner. **Check each handle sits on a corner of the page**,
+     and drag any that do not. Top Drawer looks for something light on
+     something dark; on a pale table or in poor light it can miss.
+   - **If it found no page**, it keeps the whole picture as it was taken.
+     That is what you want for a photo of anything else. If it was a page,
+     drag the handles onto its corners.
+3. Below the picture is how it will look. **How it should look** changes
+   it between white paper with dark ink, black and white, and as it was
+   taken.
+4. Press **Attach this picture**. For several pages, press **Add another**
+   instead and carry on; each is attached as a picture of its own.
 
 **Turn it round** turns the picture if it is on its side. **Use the whole
-picture** moves the handles to the edges. **Take it again** goes back to
-the camera. Where there is no camera, such as on most computers, **Use a
-picture from this device** does the same with a photo you already have.
+picture** undoes the cutting out, for when Top Drawer saw a page where
+there was none. **Take it again** goes back to the camera. Where there is
+no camera, such as on most computers, **Use a picture from this device**
+does the same with a photo you already have.
 
 A file can be up to 10 MB, and an item can have up to 20. A large picture
 is made smaller as it is attached, small enough to send easily and still
@@ -543,7 +544,7 @@ address in your browser.
 - Attached files are encrypted on the device like everything else, and
   inside the files you pass to other people. A picture you open is shown
   inside Top Drawer and written nowhere.
-- A photo taken with **Take a photo** goes straight into Top Drawer. It is
+- A picture taken with **Use the camera** goes straight into Top Drawer. It is
   not saved to the phone's gallery.
 - A web address you open from an item is opened by your browser, not by
   Top Drawer. Top Drawer passes the browser that address and nothing

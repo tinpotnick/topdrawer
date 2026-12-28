@@ -2509,22 +2509,15 @@ function camera(title, hint, orChoose, live) {
   });
 }
 
-/// A photo of anything, as a JPEG file, or null.
-async function takePhoto() {
-  const picture = await camera('Take a photo', 'It is kept only in Top Drawer, not in this device’s pictures.', false);
-  if (!picture) return null;
-  const blob = await drawSmaller(picture, picture.width, picture.height);
-  if (!blob) throw 'The photo could not be taken.';
-  return new File([blob], `photo-${stamp()}.jpg`, { type: 'image/jpeg' });
-}
-
 const LOOKS = [['clear', 'White paper, dark ink'], ['grey', 'Black and white'], ['colour', 'As it was taken']];
 const CORNER_NAMES = ['Top left', 'Top right', 'Bottom right', 'Bottom left'];
 const SVG = 'http://www.w3.org/2000/svg';
 
-/// One page, from a picture: the person checks the corners Top Drawer
-/// found, and how it should look. Gives { page: canvas, more } where `more`
-/// says another page follows; 'again' to take the picture again; or null.
+/// One picture, checked before it is attached. Where a page was found in
+/// it, the person checks the corners and how it should look; where none
+/// was, it starts as a plain photo: all of it, as it was taken. Gives
+/// { page: canvas, plain, more } where `plain` says it was left a photo and
+/// `more` that another follows; 'again' to take it again; or null.
 function adjustPage(picture, number) {
   return new Promise((resolve) => {
     let done = false;
@@ -2575,7 +2568,8 @@ function adjustPage(picture, number) {
     const frame = h('div.crop', null, shown, outline, handles);
     const note = h('p.soft.small');
     const result = h('canvas.crop-result', { 'aria-label': 'How the page will look' });
-    const look = h('select', { 'aria-label': 'How it should look', onchange: () => preview() },
+    let chosen = false;
+    const look = h('select', { 'aria-label': 'How it should look', onchange: () => { chosen = true; preview(); } },
       LOOKS.map(([value, text]) => h('option', { value }, text)));
 
     function place() {
@@ -2606,9 +2600,11 @@ function adjustPage(picture, number) {
       const page = findPage(picture, picture.width, picture.height);
       found = !!page;
       corners = page || whole();
+      // No page: a photo of something else, most likely, so it is left alone.
+      if (!chosen) look.value = found ? 'clear' : 'colour';
       note.textContent = found
-        ? 'Check the four corners sit on the corners of the page. Drag any that do not.'
-        : 'The edges of the page could not be found. Drag the four corners onto the corners of the page.';
+        ? 'A page was found. Check the four corners sit on its corners, and drag any that do not.'
+        : 'No page was found, so this is the whole picture as it was taken. If it is a page, drag the four corners onto its corners.';
       place();
       preview();
     }
@@ -2618,22 +2614,25 @@ function adjustPage(picture, number) {
     const working = h('p.working', { role: 'status' });
     const use = async (more) => {
       if (working.textContent) return;
-      working.textContent = 'Working on the page.';
+      working.textContent = 'Working on the picture.';
       for (const b of box.querySelectorAll('button, select')) b.disabled = true;
       await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
-      if (!done) finish({ page: make(LONGEST_SIDE), more });
+      const all = whole();
+      const plain = look.value === 'colour' && corners.every((c, i) => c.x === all[i].x && c.y === all[i].y);
+      if (!done) finish({ page: make(LONGEST_SIDE), plain, more });
     };
 
-    const box = sheet(number > 1 ? `Page ${number}` : 'Scan a document',
+    const box = sheet(number > 1 ? `Picture ${number}` : 'Check the picture',
       frame, note,
       h('div.pair', null,
         h('button.link', { type: 'button', onclick: () => { picture = turn(picture, picture.width, picture.height); load(); } }, 'Turn it round'),
-        h('button.link', { type: 'button', onclick: () => { corners = whole(); place(); preview(); } }, 'Use the whole picture')),
+        // Someone who wants all of it is not scanning a page.
+        h('button.link', { type: 'button', onclick: () => { corners = whole(); if (!chosen) look.value = 'colour'; place(); preview(); } }, 'Use the whole picture')),
       h('label.field', null, h('span', null, 'How it should look'), look),
       result,
       working,
-      h('button.btn.primary.wide', { onclick: () => use(false) }, icon('check', 20), number > 1 ? `Attach ${number} pages` : 'Attach this page'),
-      h('button.btn.wide', { onclick: () => use(true) }, 'Add another page'),
+      h('button.btn.primary.wide', { onclick: () => use(false) }, icon('check', 20), number > 1 ? `Attach ${number} pictures` : 'Attach this picture'),
+      h('button.btn.wide', { onclick: () => use(true) }, 'Add another'),
       h('button.btn.wide.quiet', { onclick: () => finish('again') }, 'Take it again'),
       h('button.btn.wide.quiet', { onclick: () => finish(null) }, 'Cancel'));
     const watch = setInterval(() => { if (!box.isConnected) finish(null); }, 300);
@@ -2641,15 +2640,16 @@ function adjustPage(picture, number) {
   });
 }
 
-/// Scan a document of one page or several (SPEC.md §19.1). Gives a JPEG
-/// file for each page, or null if the person gave up.
-async function scanDocument() {
+/// Use the camera: a page is scanned, anything else is a photo, one or
+/// several (SPEC.md §19.1). Gives a JPEG file for each, or null if the
+/// person gave up.
+async function useCamera() {
   const pages = [];
   for (;;) {
-    const picture = await camera(pages.length ? `Page ${pages.length + 1}` : 'Scan a document',
-      'Lay the page flat on something darker than it, in good light, and fit all of it in.', true, true);
+    const picture = await camera(pages.length ? `Picture ${pages.length + 1}` : 'Take a picture',
+      'For a page, lay it flat on something darker than it, in good light, and fit all of it in. A line appears round it.', true, true);
     if (!picture) {
-      // Giving up on a later page keeps the ones already done.
+      // Giving up on a later one keeps those already done.
       if (pages.length) break;
       return null;
     }
@@ -2659,16 +2659,17 @@ async function scanDocument() {
       if (pages.length) break;
       return null;
     }
-    pages.push(got.page);
+    pages.push(got);
     if (!got.more) break;
   }
   const at = stamp();
   const files = [];
-  toast(pages.length > 1 ? `Attaching ${pages.length} pages.` : 'Attaching the page.');
-  for (const [i, page] of pages.entries()) {
+  toast(pages.length > 1 ? `Attaching ${pages.length} pictures.` : 'Attaching the picture.');
+  for (const [i, { page, plain }] of pages.entries()) {
     const blob = await new Promise((r) => page.toBlob(r, 'image/jpeg', PICTURE_QUALITY));
-    if (!blob) throw 'The scan could not be made.';
-    files.push(new File([blob], pages.length > 1 ? `scan-${at}-page-${i + 1}.jpg` : `scan-${at}.jpg`, { type: 'image/jpeg' }));
+    if (!blob) throw 'The picture could not be made.';
+    const name = `${plain ? 'photo' : 'scan'}-${at}${pages.length > 1 ? `-${i + 1}` : ''}.jpg`;
+    files.push(new File([blob], name, { type: 'image/jpeg' }));
   }
   return files;
 }
@@ -2684,8 +2685,7 @@ function fileWays(take) {
     }
   };
   return h('div.pair', null,
-    h('button.link', { type: 'button', onclick: using(scanDocument) }, 'Scan a document'),
-    h('button.link', { type: 'button', onclick: using(takePhoto) }, 'Take a photo'),
+    h('button.link', { type: 'button', onclick: using(useCamera) }, 'Use the camera'),
     h('button.link', { type: 'button', onclick: using(() => chooseFile()) }, 'Attach a file'));
 }
 
