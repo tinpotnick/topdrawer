@@ -97,6 +97,32 @@ test('a file that has not arrived yet says so', async ({ page, device }) => {
   await page.click('.tabs .tab:has-text("With Bob")');
   await page.click('.row:has(.title:text-is("Passport"))');
   await expect(page.locator('.files .row .sub')).toContainText('Not on this device yet');
+  // The file that let this device in showed the other one is up to date.
+  await expect(page.locator('.files .caution')).toHaveCount(0);
   await page.click('button[aria-label="Open passport.jpg"]');
   await expect(page.locator('.sheet')).toContainText('has not arrived on this device yet');
+});
+
+test('a device not known to be up to date is named before a file is attached', async ({ page, device }) => {
+  const [mine, tablet] = [await device(), await device()];
+  const space = await mine.setUp('Bob', 'Phone');
+  await mine.add(space, 'note', { title: 'Passport' });
+  await tablet.setUp('Bob', 'Tablet');
+  const invite = await tablet.call('join_start');
+  const admitted = await mine.call('admit', { space, code: invite.code, person: null });
+  await tablet.call('join_card', { code: admitted.code });
+  await tablet.open(admitted.welcome);
+
+  // Nothing has come back from the tablet yet, so what it runs is not known.
+  await signIn(page, mine, 'Bob', 'Phone');
+  await page.click('.row:has(.title:text-is("Passport"))');
+  await expect(page.locator('.files .caution')).toContainText('Bob (Tablet) is not known to have a Top Drawer new enough');
+
+  // A file from it says what it runs, and the warning goes.
+  await mine.open(await tablet.send(space));
+  await page.reload();
+  await page.fill('.gate input[type=password]', 'correct horse');
+  await page.click('.gate button[type=submit]');
+  await expect(page.locator('.files h2')).toBeVisible();
+  await expect(page.locator('.files .caution')).toHaveCount(0);
 });

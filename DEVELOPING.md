@@ -262,6 +262,16 @@ repository secrets:
 Android's version code comes from the version: 0.1.1 is 1001, 1.2.3 is
 1002003.
 
+## Adding something an older app cannot read
+
+What passes between devices has a level (`LEVEL` in `core/src/replica.rs`,
+SPEC.md §6.1). A new kind of op, or a new part of the data that an older
+app would lose or choke on, means: raise `LEVEL` by one, give the new op
+that level in `OpBody::level` (and `State::level` if it lives in the
+data), and warn in the interface before someone uses it in a space where a
+device is not known to speak it (`older` in the overview). A release that
+adds nothing of the kind leaves the level alone.
+
 ## Shortcuts
 
 With [just](https://just.systems) installed:

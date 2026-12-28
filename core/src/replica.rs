@@ -11,6 +11,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 const OP_DOMAIN: &str = "topdrawer/v1/op";
+
+/// The level of the format this build speaks (SPEC.md §6.1). It goes up
+/// by one whenever something is added that an earlier build could not
+/// take in: a new kind of op, or a new part of the data.
+///
+/// 1: as first released. 2: attached files.
+pub const LEVEL: u32 = 2;
 const CARD_PREFIX: &str = "tdcard:1:";
 const INVITE_PREFIX: &str = "tdjoin:1:";
 
@@ -142,6 +149,13 @@ pub struct Bundle {
     /// Attached files the sender knows of and does not hold.
     #[serde(default)]
     pub wants: Vec<BlobId>,
+    /// The level of the format the sender's app speaks. Absent from apps
+    /// that came before levels, which speak level 1.
+    #[serde(default)]
+    pub speaks: u32,
+    /// The lowest level needed to take in everything in this bundle.
+    #[serde(default)]
+    pub needs: u32,
 }
 
 /// How far an author's ops have been folded away, and the lamport of the
@@ -239,6 +253,8 @@ pub struct Replica {
     pub(crate) asked: BTreeSet<BlobId>,
     /// Attached files this replica has already put in a bundle unasked.
     pub(crate) offered: BTreeSet<BlobId>,
+    /// The level each other replica's app said it speaks, when last heard.
+    pub(crate) speaks: BTreeMap<ReplicaId, u32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -265,6 +281,8 @@ struct Saved {
     asked: BTreeSet<BlobId>,
     #[serde(default)]
     offered: BTreeSet<BlobId>,
+    #[serde(default)]
+    speaks: BTreeMap<ReplicaId, u32>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -301,6 +319,9 @@ pub enum ReceiveError {
     /// A welcome made for a different device, or by a different member than
     /// the one whose card was scanned.
     NotThisWelcome,
+    /// Made by a newer app, and holds something that needs this level of
+    /// the format, which this app does not speak. Nothing was taken.
+    Newer(u32),
 }
 
 impl fmt::Display for ReceiveError {
@@ -326,6 +347,7 @@ impl fmt::Display for ReceiveError {
             NotAMember => f.write_str("this device is not a member of the space"),
             CannotRemoveSelf => f.write_str("a device cannot remove itself; do it from another device"),
             NotThisWelcome => f.write_str("this welcome is for a different device, or is not from the device whose card was scanned"),
+            Newer(level) => write!(f, "this holds something that needs format level {level}; this app speaks level {LEVEL}"),
         }
     }
 }
@@ -410,6 +432,7 @@ impl Replica {
             rekey_due: false,
             asked: BTreeSet::new(),
             offered: BTreeSet::new(),
+            speaks: BTreeMap::new(),
         }
     }
 
@@ -709,6 +732,14 @@ impl Replica {
                 ops.extend(held.iter().skip(start.saturating_sub(folded) as usize).map(|e| e.signed.clone()));
             }
         }
+        let snapshot = too_far_behind.then(|| self.snapshot());
+        let needs = ops
+            .iter()
+            .filter_map(|signed: &SignedOp| from_cbor::<Op>(&signed.bytes.0))
+            .map(|op| op.body.level())
+            .chain(snapshot.iter().map(|s| s.content.level()))
+            .max()
+            .unwrap_or(1);
         Bundle {
             space: self.space,
             sender: self.me,
@@ -717,9 +748,11 @@ impl Replica {
             known: self.known.iter().map(|(&r, k)| (r, k.vector.clone())).collect(),
             chains: self.receiving.iter().map(|(&r, c)| (r, c.generation)).collect(),
             ops,
-            snapshot: too_far_behind.then(|| self.snapshot()),
+            snapshot,
             blobs: Vec::new(),
             wants: Vec::new(),
+            speaks: LEVEL,
+            needs,
         }
     }
 
@@ -845,6 +878,9 @@ impl Replica {
         if bundle.sender == self.me {
             return Err(ReceiveError::OwnBundle);
         }
+        if bundle.needs > LEVEL {
+            return Err(ReceiveError::Newer(bundle.needs));
+        }
         match self.sender_key(bundle.sender) {
             Ok(_) => self.merge(bundle, true),
             // A removed device is heard out in one case only: when what it
@@ -877,7 +913,13 @@ impl Replica {
     /// `receive` without the check that the sender is a member: a joining
     /// device learns who the members are from the bundle itself.
     pub(crate) fn merge(&mut self, bundle: &Bundle, snapshots: bool) -> Result<Receipt, ReceiveError> {
+        // Something in it is beyond this app: said so, before anything is
+        // looked at that might not be understood (SPEC.md §6.1).
+        if bundle.needs > LEVEL {
+            return Err(ReceiveError::Newer(bundle.needs));
+        }
         let mut next = self.clone();
+        next.speaks.insert(bundle.sender, bundle.speaks.max(1));
         let mut receipt = Receipt { sender: Some(bundle.sender), ..Receipt::default() };
         let mut unchecked = Vec::new();
         if let (Some(snapshot), true) = (&bundle.snapshot, snapshots) {
@@ -1091,6 +1133,18 @@ impl Replica {
         self.known.values().map(|k| k.vector.get(r)).max().unwrap_or(0).max(self.level(r))
     }
 
+    /// The level of the format another member's app speaks, as far as is
+    /// known: what it last said, or 1 if nothing has been heard from it or
+    /// its app came before levels.
+    pub fn speaks(&self, r: ReplicaId) -> u32 {
+        self.speaks.get(&r).copied().unwrap_or(1)
+    }
+
+    /// The members whose apps are not known to speak this app's level.
+    pub fn older_peers(&self) -> Vec<ReplicaId> {
+        self.peers().into_iter().filter(|r| self.speaks(*r) < LEVEL).collect()
+    }
+
     pub fn status(&self) -> Vec<PeerStatus> {
         let have = self.have();
         let me = self.me;
@@ -1143,6 +1197,7 @@ impl Replica {
             rekey_due: self.rekey_due,
             asked: self.asked.clone(),
             offered: self.offered.clone(),
+            speaks: self.speaks.clone(),
             backup_key: self.backup_key.clone(),
             last_backup: self.last_backup.clone(),
         })
@@ -1176,6 +1231,7 @@ impl Replica {
         r.rekey_due = saved.rekey_due;
         r.asked = saved.asked;
         r.offered = saved.offered;
+        r.speaks = saved.speaks;
         r.backup_key = saved.backup_key;
         r.last_backup = saved.last_backup;
         Some(r)

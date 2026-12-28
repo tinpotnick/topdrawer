@@ -1579,3 +1579,21 @@ fn attached_files_are_backed_up_moved_and_follow_their_item() {
     new.call("open_file", &json!({ "data": file_made["data"] }), NOW).unwrap();
     assert_eq!(file_bytes(&mut new, &other, &moved, &file).unwrap(), b"a made-up scan");
 }
+
+/// A device is named as possibly older until a file from it shows its
+/// Top Drawer is as new as this one.
+#[test]
+fn a_device_not_known_to_be_up_to_date_is_named() {
+    let (a, c) = (Dir::new("older-a"), Dir::new("older-c"));
+    let (mut bob, mut tablet) = (a.shell(), c.shell());
+    let space = setup_as(&mut bob, "Bob", "Laptop");
+    setup_as(&mut tablet, "Bob", "Tablet");
+    assert_eq!(space_of(&mut bob, &space)["older"], json!([]));
+    pair(&mut bob, &space, &mut tablet, None);
+    assert_eq!(space_of(&mut bob, &space)["older"], json!(["Bob (Tablet)"]));
+    let members = bob.call("members", &json!({ "space": space }), NOW).unwrap();
+    let devices: Vec<Json> = members["people"].as_array().unwrap().iter().flat_map(|p| p["devices"].as_array().unwrap().clone()).collect();
+    assert_eq!(devices.iter().map(|d| d["older"].clone()).collect::<Vec<_>>(), [json!(false), json!(true)]);
+    carry(&mut tablet, &mut bob, &space);
+    assert_eq!(space_of(&mut bob, &space)["older"], json!([]));
+}

@@ -384,3 +384,38 @@ fn bytes_that_are_not_what_the_hash_says_are_not_kept() {
     let _ = stray;
     assert_eq!(w.bet.state().live_blobs().len(), 1);
 }
+
+#[test]
+fn a_file_says_what_it_needs_and_a_newer_one_is_refused_whole() {
+    let mut w = world();
+    // Each has heard from the other, so each knows the other is up to date.
+    assert!(w.bob.older_peers().is_empty() && w.bet.older_peers().is_empty());
+    w.bob.set_field(iid(1), "title", text("Car"), 30);
+    assert_eq!(w.bob.bundle(None, 31).needs, 1, "nothing here is beyond the first release");
+    w.bob.attach(iid(1), BlobId([9; 32]), "policy.pdf", 10, "application/pdf", 32);
+    let bundle = w.bob.bundle(None, 33);
+    assert_eq!((bundle.speaks, bundle.needs), (LEVEL, 2));
+
+    // Something from a later app than this one: refused, and said to be so.
+    let before = w.bet.state().clone();
+    let mut later = bundle.clone();
+    later.needs = LEVEL + 1;
+    assert_eq!(w.bet.receive(&later), Err(ReceiveError::Newer(LEVEL + 1)));
+    assert_eq!(w.bet.state(), &before);
+    // The same contents at a level this app speaks go in.
+    w.bet.receive(&bundle).unwrap();
+
+    // An app from before levels says nothing about itself: it counts as
+    // the first, and is listed as older until it says otherwise.
+    let mut old = w.bet.bundle(None, 34);
+    old.speaks = 0;
+    w.bob.receive(&old).unwrap();
+    assert_eq!(w.bob.speaks(w.bet.id()), 1);
+    assert_eq!(w.bob.older_peers(), vec![w.bet.id()]);
+    w.bob.receive(&w.bet.bundle(None, 35)).unwrap();
+    assert!(w.bob.older_peers().is_empty());
+
+    // A device just let in has not been heard from, so is not yet known.
+    let tablet = join(&mut w.bob, "Bob", "tablet", 36, &mut w.e);
+    assert_eq!(w.bob.older_peers(), vec![tablet.id()]);
+}

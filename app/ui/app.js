@@ -1743,7 +1743,9 @@ async function showMembers({ space }) {
         h('span.text', null, h('div.title', null, d.device),
           h('div.sub.wrap', null, d.you ? 'This device'
             : [d.heard ? `Last heard from ${ago(d.heard)}` : 'Nothing heard from it yet',
-               d.to_send > 0 && `${count(d.to_send, 'change')} to send`].filter(Boolean).join(' · '))),
+               d.to_send > 0 && `${count(d.to_send, 'change')} to send`,
+               // Only once it has been heard from: before that nothing is known.
+               d.older && d.heard && 'Has an older Top Drawer'].filter(Boolean).join(' · '))),
         !d.you && m.member && h('button.link.danger', { onclick: () => removeDevice(p, d) }, 'Remove')))))),
     m.removed.length > 0 && h('section.section', null,
       h('h2', null, 'Removed'),
@@ -2482,8 +2484,13 @@ function filesSection(space, id, item) {
     'It goes from this item on every device in this space the next time they sync.', 'Remove',
     async () => { await call('detach', { ...at, file: f.id }); toast('Removed'); render(); });
 
+  // Devices that may refuse a file with something attached in it.
+  const older = overview.spaces.find((s) => s.id === space)?.older || [];
+
   return h('section.section.files', null,
     h('h2', null, 'Files'),
+    older.length > 0 && !item.closed && h('p.small.caution', null,
+      `${older.join(' and ')} ${older.length === 1 ? 'is' : 'are'} not known to have a Top Drawer new enough for attached files. An older one will refuse the file you send it until it is updated. Nothing is lost: it goes in once that device has the new version.`),
     item.files.length > 0 && h('div.card', null, item.files.map((f) => h('div.row', null, glyph(f.picture ? 'picture' : 'document'),
       h('span.text', null, h('div.title', null, f.name),
         h('div.sub.wrap', null, f.here ? showSize(f.size) : `${showSize(f.size)} · Not on this device yet`)),

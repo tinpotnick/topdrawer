@@ -313,6 +313,12 @@ pub(crate) fn to_send(space: &Replica, sent: u64) -> u64 {
     own_changes(space).saturating_sub(sent).min(unconfirmed(space))
 }
 
+/// The other devices not known to have a Top Drawer as new as this one,
+/// by name: they may refuse a file that uses something newer.
+pub(crate) fn older(space: &Replica) -> Vec<String> {
+    space.older_peers().into_iter().map(|r| who(space, r)).map(|w| format!("{} ({})", w["person"].as_str().unwrap_or_default(), w["device"].as_str().unwrap_or_default())).collect()
+}
+
 /// The other devices that are still to be sent something, by name.
 pub(crate) fn waiting(space: &Replica) -> Vec<String> {
     space.status().iter().filter(|s| s.behind > 0).map(|s| format!("{} ({})", s.person, s.device)).collect()
@@ -346,6 +352,8 @@ fn members_view(space: &Replica, name: &str) -> Json {
                 "you": *id == me,
                 // When a file from it was last opened here.
                 "heard": peer.and_then(|s| s.heard),
+                // Not known to have a Top Drawer as new as this one.
+                "older": *id != me && space.speaks(*id) < topdrawer_core::LEVEL,
                 // Changes held here that it is not known to have.
                 "to_send": peer.map_or(0, |s| s.behind),
             })));
@@ -408,6 +416,7 @@ pub(crate) fn say(error: ReceiveError) -> String {
         NotAMember => "This device is no longer in that space.",
         CannotRemoveSelf => "A device cannot remove itself.",
         NotThisWelcome => "This file was made for a different device, or by someone other than the person whose code was read.",
+        Newer(_) => "This file was made by a newer version of Top Drawer and holds something this version cannot take in. Update Top Drawer on this device, then open the file again. Nothing in it has been lost.",
     }
     .to_string()
 }
