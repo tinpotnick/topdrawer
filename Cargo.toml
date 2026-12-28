@@ -4,7 +4,7 @@ members = ["core", "cli", "shell"]
 exclude = ["spike", "app"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 
 # Crypto is unusably slow unoptimised; optimise dependencies even in dev and
