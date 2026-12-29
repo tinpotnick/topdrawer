@@ -2772,6 +2772,103 @@ function fileWays(take) {
     h('button.link', { type: 'button', onclick: using(() => chooseFile()) }, 'Attach a file'));
 }
 
+/// A picture, filling the screen. Two fingers make it larger or smaller,
+/// one finger moves it about, and a double tap goes in and back out. The
+/// page itself does not zoom (SPEC.md §13.8), so this is done here.
+const MOST = 6;
+function showPicture(name, src, send) {
+  const img = h('img.attached', { src, alt: name, draggable: false });
+  const frame = h('div.zoom', { tabIndex: 0, role: 'group', 'aria-label': `${name}. Plus and minus make it larger and smaller, the arrows move it.` }, img);
+  const smaller = h('button.camera-side', { type: 'button', 'aria-label': 'Make the picture smaller', onclick: () => zoomAt(scale / 1.5, 0, 0) }, h('span.sign', { 'aria-hidden': 'true' }, '\u2212'), 'Smaller');
+  const larger = h('button.camera-side', { type: 'button', 'aria-label': 'Make the picture larger', onclick: () => zoomAt(scale * 1.5, 0, 0) }, h('span.sign', { 'aria-hidden': 'true' }, '+'), 'Larger');
+  let scale = 1;
+  let x = 0;
+  let y = 0;
+  // The picture may be moved until its edge meets the edge of the frame,
+  // and no further, so that it cannot be lost off the side.
+  const place = () => {
+    const reachX = Math.max(0, (img.offsetWidth * scale - frame.clientWidth) / 2);
+    const reachY = Math.max(0, (img.offsetHeight * scale - frame.clientHeight) / 2);
+    x = Math.min(reachX, Math.max(-reachX, x));
+    y = Math.min(reachY, Math.max(-reachY, y));
+    img.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+    frame.dataset.scale = scale.toFixed(2);
+    frame.classList.toggle('in', scale > 1);
+    smaller.disabled = scale <= 1;
+    larger.disabled = scale >= MOST;
+  };
+  // Change the size, keeping still the point under the fingers. The point
+  // is measured from the middle of the frame.
+  const zoomAt = (to, px, py) => {
+    to = Math.min(MOST, Math.max(1, to));
+    const k = to / scale;
+    x = px - (px - x) * k;
+    y = py - (py - y) * k;
+    scale = to;
+    place();
+  };
+  const fromMiddle = (e) => {
+    const r = frame.getBoundingClientRect();
+    return [e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2];
+  };
+  const fingers = new Map();
+  const spread = () => {
+    const [a, b] = [...fingers.values()];
+    return { far: Math.hypot(a[0] - b[0], a[1] - b[1]), mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2 };
+  };
+  frame.addEventListener('pointerdown', (e) => {
+    frame.setPointerCapture(e.pointerId);
+    fingers.set(e.pointerId, fromMiddle(e));
+  });
+  frame.addEventListener('pointermove', (e) => {
+    if (!fingers.has(e.pointerId)) return;
+    const before = fingers.size === 2 ? spread() : null;
+    const [wasX, wasY] = fingers.get(e.pointerId);
+    const now = fromMiddle(e);
+    fingers.set(e.pointerId, now);
+    if (before) {
+      const after = spread();
+      x += after.mx - before.mx;
+      y += after.my - before.my;
+      zoomAt(before.far > 0 ? scale * (after.far / before.far) : scale, after.mx, after.my);
+    } else if (fingers.size === 1 && scale > 1) {
+      x += now[0] - wasX;
+      y += now[1] - wasY;
+      place();
+    }
+  });
+  const lift = (e) => fingers.delete(e.pointerId);
+  frame.addEventListener('pointerup', lift);
+  frame.addEventListener('pointercancel', lift);
+  frame.addEventListener('dblclick', (e) => { const [px, py] = fromMiddle(e); zoomAt(scale > 1 ? 1 : 2.5, px, py); });
+  frame.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const [px, py] = fromMiddle(e);
+    zoomAt(scale * (e.deltaY < 0 ? 1.2 : 1 / 1.2), px, py);
+  }, { passive: false });
+  frame.addEventListener('keydown', (e) => {
+    const step = 40;
+    if (e.key === '+' || e.key === '=') zoomAt(scale * 1.5, 0, 0);
+    else if (e.key === '-') zoomAt(scale / 1.5, 0, 0);
+    else if (e.key === '0') zoomAt(1, 0, 0);
+    else if (e.key === 'ArrowLeft') { x += step; place(); }
+    else if (e.key === 'ArrowRight') { x -= step; place(); }
+    else if (e.key === 'ArrowUp') { y += step; place(); }
+    else if (e.key === 'ArrowDown') { y -= step; place(); }
+    else return;
+    e.preventDefault();
+  });
+  over(h('div.camera.picture', { role: 'dialog', 'aria-modal': isWide() ? null : 'true', 'aria-label': name, tabIndex: -1 },
+    h('div.camera-top', null,
+      h('button.icon-btn', { type: 'button', 'aria-label': 'Close the picture', onclick: closeSheet }, icon('close')),
+      h('h2', null, name)),
+    frame,
+    h('div.picture-bar', null, smaller,
+      h('button.btn', { type: 'button', onclick: send }, icon('send', 18), 'Save or send a copy'),
+      larger)));
+  place();
+}
+
 /// The warning that some device may refuse a file with something attached.
 function olderCaution(space) {
   const older = overview.spaces.find((s) => s.id === space)?.older || [];
@@ -2794,12 +2891,9 @@ function filesSection(space, id, item) {
         const got = await call('attached', { ...at, file: f.id });
         // Shown here, and nowhere else: the picture is not written anywhere.
         const standard = got.data.replace(/-/g, '+').replace(/_/g, '/');
-        sheet(f.name,
-          h('img.attached', { src: `data:${got.mime};base64,${standard}`, alt: f.name }),
-          h('button.btn.wide', { onclick: async () => {
-            try { const said = await sendFile(got.name, got.data, true); if (said) toast(said); } catch (err) { toast(String(err)); }
-          } }, icon('send', 18), 'Save or send a copy'),
-          h('button.btn.wide.quiet', { onclick: closeSheet }, 'Close'));
+        showPicture(f.name, `data:${got.mime};base64,${standard}`, async () => {
+          try { const said = await sendFile(got.name, got.data, true); if (said) toast(said); } catch (err) { toast(String(err)); }
+        });
         return;
       }
       if (tauri) await platform('open_attached', { ...at, file: f.id });

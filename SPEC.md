@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.50 (2026-12-29). Everything here is open to change.
+Status: draft 0.51 (2026-12-29). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1596,7 +1596,7 @@ Found in use: two fingers on any screen enlarged the whole page, which
 then slid about under the finger. An app does not do that; a web page
 does. The page no longer zooms on a pinch or a double tap, on any screen.
 Scrolling is as before. A picture that is being looked at is the one thing
-that should still enlarge, and that is its own piece of work (§19).
+that still enlarges, and it does that for itself (§19).
 
 Not settled: this takes away the only way there was to make the words
 larger. Whether the app follows the text size set on the phone has not
@@ -1942,6 +1942,13 @@ can be attached to any item, and reaches everyone in the space.
 - **Pictures are shown inside the app; anything else is opened by another
   app.** A picture never leaves the store. A PDF or other document has no
   viewer here, so another app is handed an unlocked copy, kept ten minutes.
+- **A picture being looked at fills the screen and can be enlarged**
+  (built 2026-12-29). The page does not zoom (§13.8), so the picture does
+  it for itself: two fingers make it larger or smaller, up to six times;
+  one finger moves it, no further than its own edge; a double tap goes in
+  and back out. Smaller and Larger buttons, the plus, minus and arrow
+  keys, and the wheel of a mouse do the same for anyone not using two
+  fingers. Tried in the screen tests only, not yet by hand on a phone.
 - **A file goes with the next file sent**, like any other change, with no
   step where the others ask for it.
 - **Large pictures are made smaller on the way in**, and **a photo can be
