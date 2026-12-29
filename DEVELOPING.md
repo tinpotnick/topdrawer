@@ -212,8 +212,10 @@ and iOS. The Mac and Windows builds have never been run on a real machine.
 
 ## Trying a build on a phone
 
-A debug build is its own app, **Top Drawer test**
-(`uk.co.tinpot.topdrawer.debug`), with its own empty store. It installs
+A debug build is its own app, **Test Top Drawer**
+(`uk.co.tinpot.topdrawer.debug`), with its own empty store. Its icon is
+the same drawing on red, and its name starts with Test, so that the two
+are told apart on the phone even where the name is cut short. It installs
 beside the one from Google Play and cannot replace it: Android only lets
 an app be replaced by one signed with the same key, and Play signs with a
 key of its own. Never uninstall the real app to make room for a build;
@@ -223,7 +225,8 @@ that erases what is in it.
     adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 
 The identifier is set in `app/src-tauri/gen/android/app/debug-id.gradle`,
-a file of its own because the Tauri tool rewrites `build.gradle.kts`.
+a file of its own because the Tauri tool rewrites `build.gradle.kts`. The
+name and icon are in `app/src-tauri/gen/android/app/src/debug/res`.
 
 ## Releasing the Android app
 
