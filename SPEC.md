@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.49 (2026-12-28). Everything here is open to change.
+Status: draft 0.50 (2026-12-29). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1589,6 +1589,18 @@ tablet on its side gets it too.
 
 Checked in a headless browser at 1180 × 800, light and dark, and at phone
 width. Not yet looked at: the real desktop window, and every flow screen.
+
+### 13.8 The page does not zoom (built 2026-12-29)
+
+Found in use: two fingers on any screen enlarged the whole page, which
+then slid about under the finger. An app does not do that; a web page
+does. The page no longer zooms on a pinch or a double tap, on any screen.
+Scrolling is as before. A picture that is being looked at is the one thing
+that should still enlarge, and that is its own piece of work (§19).
+
+Not settled: this takes away the only way there was to make the words
+larger. Whether the app follows the text size set on the phone has not
+been checked on a phone, and there is no text size setting in the app.
 
 ## 14. Keeping things covered (agreed 2026-12-11; built, see §14.7)
 

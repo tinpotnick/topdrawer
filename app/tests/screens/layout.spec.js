@@ -185,3 +185,12 @@ test('About says where its one button leads, and nothing else asks for anything'
   await panel.locator('.row:has-text("The guide")').click();
   expect(await page.evaluate(() => window.__fake.opened)).toBe('guide');
 });
+
+test('the page itself does not zoom under two fingers', async ({ page, device }) => {
+  await signIn(page, await withItems(device));
+  const view = await page.getAttribute('meta[name=viewport]', 'content');
+  expect(view).toContain('user-scalable=no');
+  expect(view).toContain('maximum-scale=1');
+  // Scrolling is allowed; pinching and the double tap are not.
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).touchAction)).toBe('pan-x pan-y');
+});

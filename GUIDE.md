@@ -654,6 +654,8 @@ address in your browser.
   its own.
 - Reading the words in a scan, so that it can be searched.
 - Bringing attached files across when importing from another app.
+- A setting for the size of the words. The screens no longer enlarge
+  under two fingers.
 - Passkeys.
 - Moving straight from another app on the same phone without a file.
 - iPhone.
