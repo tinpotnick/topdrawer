@@ -763,6 +763,8 @@ document.addEventListener('visibilitychange', async () => {
   if (hiddenAt && Date.now() - hiddenAt > LOCK_AFTER_HIDDEN_MS) await lock();
   checkInbox();
 });
+// Some phones bring the app forward without saying it had been hidden.
+window.addEventListener('focus', () => { inboxDue = true; checkInbox(); });
 let toldHere = 0;
 function touched() {
   clearTimeout(idleTimer);
@@ -1298,11 +1300,22 @@ let inboxDue = true;
 // The platform hands a file over once. It is held here until it has been
 // taken in or refused, so that a lock falling in between cannot lose it.
 let heldFile = null;
+const NOT_TAKEN = {
+  unreadable: 'The phone would not let Top Drawer read that file. Save the file to this device first, then use “Open the file” here and choose it.',
+  empty: 'That file has nothing in it. Ask for it to be sent again.',
+  large: 'That file is too large for Top Drawer to open.',
+};
 async function checkInbox() {
   if (!tauri || !overview || unlocking || !inboxDue) return;
   inboxDue = false;
   try {
-    if (!heldFile) heldFile = (await platform('take_file')).data || null;
+    if (!heldFile) {
+      const taken = await platform('take_file');
+      // Opened with the app, but the phone could not hand it over. Said
+      // here, so that opening a file never ends with nothing on screen.
+      if (taken.problem) throw NOT_TAKEN[taken.problem] || NOT_TAKEN.unreadable;
+      heldFile = taken.data || null;
+    }
     if (!heldFile) return;
     // Locked meanwhile: it waits for the unlock, which draws the screen
     // again and comes back here.
@@ -1365,7 +1378,18 @@ async function takeIn(data, fromDownloads = null) {
   ];
   const space = overview.spaces.find((s) => s.id === got.space);
   const reply = space && space.member && space.devices > 1 && (got.changes > 0 || got.files_missing > 0);
-  sheet(got.name, lines.filter(Boolean).map((l) => h('p', null, l)), binButton(fromDownloads),
+  // What it touched, by name. A long list is cut short.
+  const SHOWN = 8;
+  const touched = got.items || [];
+  const WHAT = { added: 'New', changed: 'Changed', deleted: 'Deleted' };
+  const list = touched.length > 0 && h('div.card.touched', null, touched.slice(0, SHOWN).map((it) => {
+    const text = h('span.text', null, h('div.title', null, it.title), h('div.sub', null, WHAT[it.what]));
+    return it.what === 'deleted' ? h('div.row', null, text)
+      : h('button.row', { onclick: () => { closeSheet(); go('item', { space: got.space, item: it.id }); } }, text, h('span.chev', null, icon('next', 20)));
+  }));
+  sheet(`File opened: ${got.name}`, lines.filter(Boolean).map((l) => h('p', null, l)),
+    list, touched.length > SHOWN && h('p.soft.small', null, `And ${touched.length - SHOWN} more.`),
+    binButton(fromDownloads),
     h('button.btn.primary.wide', { onclick: closeSheet }, 'Done'),
     reply && h('button.btn.wide.quiet', { onclick: () => { closeSheet(); sendChanges(space); } }, 'Send a file back, so they know it arrived'));
 }

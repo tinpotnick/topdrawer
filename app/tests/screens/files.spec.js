@@ -44,6 +44,10 @@ test('only a file from another device is offered; Send is asked for once', async
   await page.click('#list .nudge:has-text("A file has arrived") .go');
   await expect(page.locator('#layer .sheet')).toContainText('2 changes from Bobbette (Phone).');
   await expect(page.locator('#layer .sheet .btn:has-text("Send a file back")')).toBeVisible();
+  // It says plainly that the file went in, and names what it touched.
+  await expect(page.locator('#layer .sheet h2')).toHaveText('File opened: Mine');
+  await expect(page.locator('#layer .touched .row .title')).toHaveText(['From the phone']);
+  await expect(page.locator('#layer .touched .row .sub')).toHaveText(['New']);
   await page.click('#layer .sheet .btn:has-text("Move the file to the bin")');
   await expect(page.locator('#layer .sheet')).toContainText('Moved to the bin.');
   expect(await page.evaluate(() => window.__fake.files.map((f) => f.name))).not.toContain('from-the-phone.topdrawer');
@@ -123,4 +127,30 @@ test('a file opened part way through a form waits until the form is done', async
   await page.click('#layer .sheet button:has-text("Close"), #layer .sheet button:has-text("Done"), #layer .sheet button:has-text("OK")');
   await expect(page.locator('#list .row:has-text("Half written")')).toBeVisible();
   await expect(page.locator('#list .row:has-text("From the phone")')).toBeVisible();
+});
+
+// Found in use: a file opened with the app on a phone brought the app
+// forward and then nothing at all was said. Whatever the phone could not
+// hand over is now said, and coming to the front is noticed either way.
+test('a file the phone could not hand over is said, not passed by in silence', async ({ page, device }) => {
+  const { laptop, phone, space } = await twoDevices(device);
+  await phone.add(space, 'note', { title: 'From the phone' });
+  const theirs = await phone.send(space);
+  await fakeDesktop(page);
+  await signIn(page, laptop);
+
+  await page.evaluate(() => { window.__fake.problem = 'unreadable'; window.dispatchEvent(new Event('focus')); });
+  await expect(page.locator('#layer .sheet h2')).toHaveText('That file could not be opened');
+  await expect(page.locator('#layer .sheet')).toContainText('would not let Top Drawer read that file');
+  await page.click('#layer .sheet button:has-text("Close")');
+
+  await page.evaluate(() => { window.__fake.problem = 'large'; window.dispatchEvent(new Event('focus')); });
+  await expect(page.locator('#layer .sheet')).toContainText('too large');
+  await page.click('#layer .sheet button:has-text("Close")');
+
+  // Brought to the front with a file, with no word that it had been hidden.
+  await page.evaluate((data) => { window.__fake.openedWith = data; window.dispatchEvent(new Event('focus')); }, theirs);
+  await expect(page.locator('#layer .sheet h2')).toContainText('File opened');
+  await page.click('#layer .touched .row:has-text("From the phone")');
+  await expect(page.locator('#app .hero-item h1')).toHaveText('From the phone');
 });

@@ -239,6 +239,8 @@ fn open_file(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mu
             let sender = wire::inspect(&bytes).map(|v| v.sender);
             for (id, replica) in open.spaces.iter_mut() {
                 let first = replica.status().iter().any(|s| Some(s.replica) == sender && s.heard.is_none());
+                // Kept to say afterwards which items the file touched.
+                let before: std::collections::BTreeMap<_, _> = replica.state().all_items().map(|(i, it)| (i, it.clone())).collect();
                 let mut intake = Intake { shelf: Shelf { store, key: &open.key, space: *id }, entropy: &mut *entropy };
                 let receipt = match replica.open_with(&bytes, &mut intake) {
                     Err(ReceiveError::WrongSpace) => continue,
@@ -261,6 +263,8 @@ fn open_file(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mu
                     "name": name,
                     "from": receipt.sender.map(|r| who(replica, r)),
                     "changes": receipt.applied_total(),
+                    // The items it added, changed or deleted, by name.
+                    "items": touched(&before, replica),
                     // Attached files that came with it, and those still to come.
                     "files": receipt.files,
                     "files_missing": crate::files::missing(store, replica),
@@ -275,6 +279,28 @@ fn open_file(args: &Json, now: u64, open: &mut Open, store: &Store, entropy: &mu
         }
         None => Err(NOT_OURS.into()),
     }
+}
+
+/// Which items are not as they were before a file was taken in.
+fn touched(before: &std::collections::BTreeMap<topdrawer_core::ItemId, topdrawer_core::Item>, replica: &Replica) -> Vec<Json> {
+    let mut out = Vec::new();
+    for (id, now) in replica.state().all_items() {
+        let was = before.get(&id);
+        if was == Some(now) {
+            continue;
+        }
+        let was_live = was.is_some_and(|it| !it.is_deleted());
+        let what = match (was_live, !now.is_deleted()) {
+            (false, true) => "added",
+            (true, true) => "changed",
+            (true, false) => "deleted",
+            (false, false) => continue,
+        };
+        // A deleted item is named as it was while it could be read.
+        let named = if what == "deleted" { was.unwrap_or(now) } else { now };
+        out.push(json!({ "id": id.to_string(), "title": crate::title(named), "what": what }));
+    }
+    out
 }
 
 // ---- what the interface is shown -------------------------------------------

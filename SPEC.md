@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.51 (2026-12-29). Everything here is open to change.
+Status: draft 0.52 (2026-12-29). Everything here is open to change.
 
 ## 1. The idea
 
@@ -393,6 +393,25 @@ Consequences, all intended:
    we hold, or we just received new ops, offer a one-tap reply bundle.
 
 Receiving the same bundle twice, or an old bundle after a newer one, is a no-op.
+
+**What a file did is always said (built 2026-12-29).** Found in use: a file
+opened with the app on a phone brought the app forward and nothing was
+said, so there was no telling whether it had gone in.
+
+- The panel after a file is headed "File opened" with the space's name,
+  and lists the items the file added, changed or deleted, by title. One
+  that was added or changed opens when pressed. More than eight are cut
+  short with a count. The list is worked out by comparing the items before
+  and after, so it is right whatever the file carried; titles only, never
+  a secret.
+- A file the phone could not hand to the app, one with nothing in it, and
+  one over 16 MB each used to be dropped without a word. Each now puts up
+  "That file could not be opened" with the reason.
+- The app also looks for a waiting file whenever it comes to the front, not
+  only when it is told it had been hidden.
+
+Not known: which of these the fault found in use was. It has not been seen
+again on a phone since.
 
 ### 5.5 What the user sees
 
