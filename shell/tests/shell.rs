@@ -339,6 +339,36 @@ fn carry(from: &mut Shell<OsEntropy>, to: &mut Shell<OsEntropy>, space: &str) ->
 }
 
 #[test]
+fn a_file_taken_in_names_the_items_it_touched() {
+    let (a, b) = (Dir::new("touched-a"), Dir::new("touched-b"));
+    let (mut bob, mut bobbette) = (a.shell(), b.shell());
+    let space = setup_as(&mut bob, "Bob", "Laptop");
+    setup_as(&mut bobbette, "Bobbette", "Phone");
+    let tax = add(&mut bob, &space, "login", &[("title", "text", "Council tax"), ("password", "secret", "hunter2")]);
+    let wifi = add(&mut bob, &space, "note", &[("title", "text", "Wifi")]);
+    pair(&mut bob, &space, &mut bobbette, None);
+    carry(&mut bobbette, &mut bob, &space);
+
+    // Bob adds one, changes one and deletes one; her device says which.
+    add(&mut bob, &space, "note", &[("title", "text", "Boiler")]);
+    let set = json!([{ "name": "password", "kind": "secret", "value": "correct-battery" }]);
+    bob.call("save_item", &json!({ "space": space, "item": tax, "set": set }), NOW).unwrap();
+    bob.call("delete_item", &json!({ "space": space, "item": wifi }), NOW).unwrap();
+    let got = carry(&mut bob, &mut bobbette, &space);
+    let mut said: Vec<(String, String)> = got["items"].as_array().unwrap().iter().map(|i| (text(&i["title"]), text(&i["what"]))).collect();
+    said.sort();
+    let want: Vec<(String, String)> = [("Boiler", "added"), ("Council tax", "changed"), ("Wifi", "deleted")].iter().map(|(t, w)| (t.to_string(), w.to_string())).collect();
+    assert_eq!(said, want);
+    // No secret is among what is said.
+    assert!(!got.to_string().contains("correct-battery"));
+
+    // The same file again touches nothing.
+    let file = bob.call("send", &json!({ "space": space }), NOW).unwrap();
+    let again = bobbette.call("open_file", &json!({ "data": file["data"] }), NOW).unwrap();
+    assert_eq!(again["items"].as_array().unwrap().len(), 0);
+}
+
+#[test]
 fn pairing_and_passing_changes() {
     let (a, b) = (Dir::new("pair-a"), Dir::new("pair-b"));
     let (mut bob, mut bobbette) = (a.shell(), b.shell());

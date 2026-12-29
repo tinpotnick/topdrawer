@@ -53,6 +53,9 @@ class ShareArgs {
 @TauriPlugin
 class FilesPlugin(private val activity: Activity) : Plugin(activity) {
   private var waiting: ByteArray? = null
+  // Why a file the app was opened with could not be read. Said once, so
+  // that opening a file never ends with nothing on the screen.
+  private var problem: String? = null
   private var seen: Intent? = null
 
   override fun load(webView: WebView) {
@@ -85,21 +88,36 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
       else -> null
     }
     seen = intent
-    if (uri == null || uri.scheme != "content") return
+    if (intent.action != Intent.ACTION_VIEW && intent.action != Intent.ACTION_SEND) return
+    waiting = null
+    problem = null
+    if (uri == null || uri.scheme != "content") {
+      problem = "unreadable"
+      return
+    }
     try {
-      activity.contentResolver.openInputStream(uri)?.use { stream ->
+      val stream = activity.contentResolver.openInputStream(uri)
+      if (stream == null) {
+        problem = "unreadable"
+        return
+      }
+      stream.use {
         // One more than the most allowed, to tell "too large" from "just fits".
         val bytes = ByteArray(LARGEST + 1)
         var have = 0
         while (have < bytes.size) {
-          val n = stream.read(bytes, have, bytes.size - have)
+          val n = it.read(bytes, have, bytes.size - have)
           if (n < 0) break
           have += n
         }
-        if (have in 1..LARGEST) waiting = bytes.copyOf(have)
+        when {
+          have == 0 -> problem = "empty"
+          have > LARGEST -> problem = "large"
+          else -> waiting = bytes.copyOf(have)
+        }
       }
     } catch (_: Exception) {
-      // Unreadable: as if nothing had been opened.
+      problem = "unreadable"
     }
   }
 
@@ -107,7 +125,9 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
   fun take(invoke: Invoke) {
     val out = JSObject()
     waiting?.let { out.put("data", Base64.encodeToString(it, Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING)) }
+    problem?.let { out.put("problem", it) }
     waiting = null
+    problem = null
     invoke.resolve(out)
   }
 

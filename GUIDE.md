@@ -364,6 +364,12 @@ unlock first, the file is taken in as soon as you have. If you were part
 way through filling something in, the file waits until you have saved or
 left it.
 
+**What a file did.** When a file has been taken in, a panel headed **File
+opened** says how many changes came and who from, and lists the items that
+are new, changed or deleted. Press one to open it. If a file cannot be
+opened, a panel says so and why. If you open a file and see neither, it
+did not go in: use **☰**, then **Open a file**, and choose it there.
+
 **On a computer, sending.** After you press **Send**, press **Copy the
 file**, go to the message you are writing (WhatsApp, Slack, an email) and
 paste. The file is attached. **Show in folder** opens the folder it was
