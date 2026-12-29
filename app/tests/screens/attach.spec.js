@@ -58,10 +58,48 @@ test('a picture and a document are attached, shown, sent and removed', async ({ 
 
   // The picture is shown here; the document goes to another app by name.
   await page.click('button[aria-label="Open passport scan.jpg"]');
-  await expect(page.locator('.sheet img.attached')).toBeVisible();
-  const shown = await page.locator('.sheet img.attached').evaluate((img) => img.decode().then(() => Math.max(img.naturalWidth, img.naturalHeight)));
+  await expect(page.locator('.picture img.attached')).toBeVisible();
+  const shown = await page.locator('.picture img.attached').evaluate((img) => img.decode().then(() => Math.max(img.naturalWidth, img.naturalHeight)));
   expect(shown).toBe(2400);
-  await page.click('.sheet .btn:has-text("Close")');
+
+  // It can be made larger and moved about, and never leaves its frame.
+  const frame = page.locator('.zoom');
+  const size = () => page.locator('.picture img.attached').evaluate((img) => img.getBoundingClientRect().width);
+  const scale = () => frame.evaluate((f) => Number(f.dataset.scale));
+  const fits = await size();
+  await expect(page.locator('button[aria-label="Make the picture smaller"]')).toBeDisabled();
+  await page.click('button[aria-label="Make the picture larger"]');
+  expect(await scale()).toBe(1.5);
+  expect(await size()).toBeCloseTo(fits * 1.5, 0);
+  await frame.dblclick();
+  expect(await scale()).toBe(1);
+  await frame.dblclick();
+  expect(await scale()).toBe(2.5);
+  // Two fingers moving apart: the picture grows by as much.
+  await frame.evaluate((f) => {
+    const r = f.getBoundingClientRect();
+    const at = (type, id, dx) => f.dispatchEvent(new PointerEvent(type, { pointerId: id, bubbles: true, clientX: r.left + r.width / 2 + dx, clientY: r.top + r.height / 2 }));
+    // Made-up fingers cannot be held on to as real ones are.
+    f.setPointerCapture = () => {};
+    at('pointerdown', 11, -40); at('pointerdown', 12, 40);
+    at('pointermove', 11, -60); at('pointermove', 12, 60);
+    at('pointerup', 11, -60); at('pointerup', 12, 60);
+    delete f.setPointerCapture;
+  });
+  expect(await scale()).toBe(3.75);
+  // Dragged a long way, it stops with its edge at the edge of the frame.
+  const box = await frame.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 5000, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const left = await page.locator('.picture img.attached').evaluate((img) => img.getBoundingClientRect().left);
+  expect(left).toBeCloseTo(box.x, 0);
+  // Nothing spills over the screen, and the buttons are still in reach.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(page.locator('.picture .btn:has-text("Save or send a copy")')).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.picture')).toHaveCount(0);
   await page.click('button[aria-label="Open policy.pdf"]');
   await expect.poll(() => page.evaluate(() => window.__fake.calls.includes('open_attached'))).toBe(true);
 

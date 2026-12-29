@@ -252,7 +252,9 @@ sharp enough to read a page of small print. The original is not kept, so
 keep your own copy if you need it at full size.
 
 **Opening.** Press **Open** beside a file. A picture is shown inside Top
-Drawer. Anything else, such as a PDF, is opened by another app on your
+Drawer, filling the screen. Spread two fingers on it to make it larger and
+slide one finger to move it about; a double tap goes in and back out. The
+**Larger** and **Smaller** buttons do the same. Anything else, such as a PDF, is opened by another app on your
 device, which is given an unlocked copy. Top Drawer removes that copy
 after ten minutes.
 
