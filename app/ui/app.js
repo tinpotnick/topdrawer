@@ -852,6 +852,19 @@ let finding = { space: '', text: '' };
 let sifting = { space: '', type: 'all' };
 const MANY = 6;
 const KIND_NAMES = [['login', 'Logins'], ['policy', 'Policies'], ['subscription', 'Subscriptions'], ['identity', 'IDs'], ['note', 'Notes']];
+const KIND_ONE = { Logins: 'login', Policies: 'policy', Subscriptions: 'subscription', IDs: 'ID', Notes: 'note' };
+const categoryKey = (it) => (it.category || '').trim().toLowerCase();
+/// The categories in a list of items, in letter order, each with its
+/// items; what has no category comes last, under a name of its own.
+function categoriesOf(items) {
+  const found = new Map();
+  for (const it of items) {
+    const key = categoryKey(it);
+    if (!found.has(key)) found.set(key, { key, name: key === '' ? 'No category' : it.category.trim(), items: [] });
+    found.get(key).items.push(it);
+  }
+  return [...found.values()].sort((x, y) => (x.key === '') - (y.key === '') || x.name.localeCompare(y.name, undefined, { sensitivity: 'base' }));
+}
 const ORDERS = [['az', 'A to Z'], ['due', 'Due soonest'], ['changed', 'Recently changed']];
 const ORDER_SHORT = { az: 'A to Z', due: 'Due', changed: 'Changed' };
 const byTitle = (x, y) => x.title.localeCompare(y.title, undefined, { sensitivity: 'base', numeric: true });
@@ -1079,15 +1092,38 @@ async function showHome(state = {}) {
   // A short list needs no tools: under this many items there are no
   // letters down the side and nothing to narrow or reorder it with.
   const tools = list.items.length >= MANY;
-  if (sifting.space !== space.id) sifting = { space: space.id, type: 'all' };
+  if (sifting.space !== space.id) sifting = { space: space.id, type: 'all', view: 'items', category: null };
+  // Categories as the household has named them. The same word in another
+  // case is the same category; the first spelling met is the one shown.
+  const cats = categoriesOf(list.items);
+  const sorted = cats.some((c) => c.key !== '');
+  if (!sorted) { sifting.view = 'items'; sifting.category = null; }
+  if (sifting.category !== null && !cats.some((c) => c.key === sifting.category)) sifting.category = null;
   let order = tools ? (localStorage.getItem('order') || 'az') : 'az';
   if (!ORDERS.some(([value]) => value === order)) order = 'az';
   const rail = letterRail(rows);
   const drawRows = () => {
     const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const kind = tools ? sifting.type : 'all';
-    const shown = list.items.filter((it) => {
-      const text = `${it.title} ${it.summary || ''}`.toLowerCase();
+    // The grid of categories, until something is typed: a search looks
+    // through everything, whichever view it was started from.
+    const grid = sifting.view === 'categories' && words.length === 0;
+    const within = sifting.view === 'items' ? sifting.category : null;
+    const inCategory = list.items.filter((it) => within === null || categoryKey(it) === within);
+    drawChips(inCategory);
+    const kind = tools && KINDS().some(([type]) => type === sifting.type) ? sifting.type : 'all';
+    cards.hidden = !grid;
+    rows.hidden = grid;
+    if (sift) sift.hidden = grid;
+    picked.hidden = grid || within === null;
+    if (within !== null) pickedName.textContent = cats.find((c) => c.key === within).name;
+    if (grid) {
+      if (coming) coming.hidden = true;
+      drawCards();
+      rail.show([]);
+      return;
+    }
+    const shown = inCategory.filter((it) => {
+      const text = `${it.title} ${it.summary || ''} ${it.category || ''}`.toLowerCase();
       return (kind === 'all' || it.type === kind) && words.every((w) => text.includes(w));
     });
     if (order === 'due') shown.sort((x, y) => (x.due ? x.due.days : Infinity) - (y.due ? y.due.days : Infinity) || byTitle(x, y));
@@ -1104,7 +1140,7 @@ async function showHome(state = {}) {
     const rest = shown.filter((it) => !it.pinned);
     // What is coming up gives way as soon as the list is being narrowed,
     // searched or reordered, so that what was asked for is at the top.
-    const plain = words.length === 0 && kind === 'all' && order === 'az';
+    const plain = words.length === 0 && kind === 'all' && order === 'az' && within === null;
     if (coming) coming.hidden = !plain;
     const lettered = order === 'az' && rest.length >= MANY;
     const letters = [];
@@ -1135,13 +1171,47 @@ async function showHome(state = {}) {
     oninput: () => { finding = { space: space.id, text: search.value }; drawRows(); },
   });
 
-  // One row under the search: what kind to show, and in what order.
-  const chip = ([type, label]) => h('button.chip', {
-    type: 'button', 'aria-pressed': String(sifting.type === type),
-    onclick: () => { sifting.type = type; for (const c of chips.children) c.setAttribute('aria-pressed', String(c === chips.children[KINDS.findIndex(([t]) => t === type)])); drawRows(); },
-  }, label);
-  const KINDS = [['all', 'All'], ...KIND_NAMES.filter(([type]) => list.items.some((it) => it.type === type))];
-  const chips = h('div.chips', { role: 'group', 'aria-label': 'Show' }, KINDS.map(chip));
+  // One row under the search: what kind to show, and in what order. Only
+  // the kinds there are in what is being looked at.
+  let kindsNow = [['all', 'All']];
+  const KINDS = () => kindsNow;
+  const chips = h('div.chips', { role: 'group', 'aria-label': 'Show' });
+  const drawChips = (among) => {
+    kindsNow = [['all', 'All'], ...KIND_NAMES.filter(([type]) => among.some((it) => it.type === type))];
+    const now = kindsNow.some(([type]) => type === sifting.type) ? sifting.type : 'all';
+    chips.replaceChildren(...kindsNow.map(([type, label]) => h('button.chip', {
+      type: 'button', 'aria-pressed': String(now === type),
+      onclick: () => { sifting.type = type; drawRows(); },
+    }, label)));
+  };
+
+  // The space by category: a card for each, and one for what has none.
+  const cards = h('div.cat-grid', { hidden: true });
+  const drawCards = () => cards.replaceChildren(...cats.map((c) => {
+    const kinds = KIND_NAMES.map(([type, label]) => [c.items.filter((it) => it.type === type).length, label])
+      .filter(([n]) => n > 0).map(([n, label]) => `${n} ${n === 1 ? KIND_ONE[label] : label.toLowerCase()}`).join(', ');
+    const due = c.items.some((it) => it.due && (it.due.level === 'soon' || it.due.level === 'late'));
+    return h('button.cat', { type: 'button', onclick: () => { sifting.view = 'items'; sifting.category = c.key; sifting.type = 'all'; setView(); drawRows(); window.scrollTo(0, 0); listPane.scrollTop = 0; } },
+      h('span.cat-top', null,
+        h('span.glyph', { 'aria-hidden': 'true' }, c.key === '' ? icon('more', 22) : h('span.initial', null, c.name.charAt(0).toUpperCase())),
+        due && h('span.tag.soon', null, 'Due soon')),
+      h('span.cat-count', null, count(c.items.length, 'item')),
+      h('span.cat-name', null, c.name),
+      h('span.cat-sub', null, kinds));
+  }));
+  // Shown above the list while it is narrowed to one category.
+  const pickedName = h('strong');
+  const picked = h('div.picked', { hidden: true }, h('span', null, 'Category: ', pickedName),
+    h('button.link', { type: 'button', onclick: () => { sifting.category = null; drawRows(); } }, 'Show all'));
+  // Items or Categories, at the end of the search. Only once something
+  // has been given a category.
+  const view = (name, label) => h('button', { type: 'button', 'aria-pressed': 'false', 'data-view': name,
+    onclick: () => { sifting.view = name; if (name === 'categories') sifting.category = null; setView(); drawRows(); } }, label);
+  const views = sorted && h('div.views', { role: 'group', 'aria-label': 'View' }, view('items', 'Items'), view('categories', 'Categories'));
+  const setView = () => { if (views) for (const b of views.children) b.setAttribute('aria-pressed', String(b.dataset.view === sifting.view)); };
+  setView();
+  const find = h('div.find', null, h('label', null, icon('search', 20), search), views);
+
   // The order: a small button that says which it is, with the phone's own
   // list of choices behind it.
   const said = h('span', { 'aria-hidden': 'true' }, ORDER_SHORT[order]);
@@ -1156,7 +1226,7 @@ async function showHome(state = {}) {
       'Add an insurance policy, a login, a passport number or a note.');
   } else {
     drawRows();
-    body = [rows, rail.rail];
+    body = [picked, cards, rows, rail.rail];
   }
   const old = list.old.length > 0 && h('button.link.center.old', { onclick: () => oldSheet(space, list.old) }, `Old (${list.old.length})`);
 
@@ -1170,7 +1240,7 @@ async function showHome(state = {}) {
             : h('p.soft.small', null, `${items} · ${where}`)),
         h('button.icon-btn', { 'aria-label': `More for ${space.name}`, onclick: () => spaceMenu(space) }, icon('more')),
         h('button.btn.primary.add', { title: 'Add (Ctrl+N)', onclick: () => pickType(space) }, icon('plus', 20), 'Add')),
-      h('label.find', null, icon('search', 20), search),
+      find,
       sift,
       notices, sync, owed, coming, paying,
       h('section.section', null, body),
@@ -1180,7 +1250,7 @@ async function showHome(state = {}) {
 
   draw(
     hero,
-    h('label.find', null, icon('search', 20), search),
+    find,
     sift,
     notices,
     sync,
@@ -3315,6 +3385,7 @@ async function showEdit({ space, item: id, type }) {
   }
   for (const row of rows) if (row.current) { row.kind = row.current.kind; row.long = row.long || row.current.long; }
 
+  const inUse = categoriesOf((await call('space', { space, today: today() })).items).filter((c) => c.key !== '').map((c) => c.name);
   const fields = h('div', { style: 'display:contents' });
   const addRow = (row) => {
     const keptSecret = kept(row.kind) && row.current;
@@ -3336,6 +3407,13 @@ async function showEdit({ space, item: id, type }) {
       'aria-label': row.label,
     });
     if (row.kind !== 'text') row.control.setAttribute('spellcheck', 'false');
+    if (row.name === 'category') {
+      // The categories already in use here are offered, so that the same
+      // one is not spelt two ways.
+      row.control.setAttribute('list', 'categories');
+      row.control.placeholder = 'Such as Insurance, Car or Work';
+      row.control.autocapitalize = 'sentences';
+    }
     const show = row.kind === 'secret' && h('button.link.small', { type: 'button', onclick: async () => {
       if (row.control.type === 'password') {
         if (keptSecret && !row.control.value) row.control.value = await call('reveal', { space, item: id, field: row.name });
@@ -3361,6 +3439,7 @@ async function showEdit({ space, item: id, type }) {
     fields.append(h('div.field', null,
       h('div.field-head', null, h('span', null, row.label), make, show, scan),
       row.control,
+      row.name === 'category' && h('datalist', { id: 'categories' }, inUse.map((name) => h('option', { value: name }))),
       row.kind === 'code' && h('p.hint', null, 'For sites that ask for a six-digit code as well as a password. When the site shows a square code to scan with an authenticator app, scan it here.')));
   };
   rows.forEach(addRow);

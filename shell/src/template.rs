@@ -48,6 +48,10 @@ const fn long(name: &'static str, label: &'static str) -> TemplateField {
 
 const NOTES: TemplateField = long("notes", "Notes");
 
+/// What the item belongs with, in the household's own words: Insurance,
+/// Car, Work (SPEC.md §21). Every type has it.
+const CATEGORY: TemplateField = field(crate::cover::CATEGORY, "Category", "text");
+
 /// How long before a date reminding starts. One person wants two months to
 /// shop around; another is content with a week.
 const REMIND: TemplateField = TemplateField {
@@ -86,6 +90,7 @@ pub const TEMPLATES: &[Template] = &[
         remind: 30,
         fields: &[
             field("title", "Title", "text"),
+            CATEGORY,
             term("provider", "Provider", "text"),
             term("number", "Policy number", "text"),
             field("covers", "What it covers", "text"),
@@ -106,6 +111,7 @@ pub const TEMPLATES: &[Template] = &[
         remind: 14,
         fields: &[
             field("title", "Title", "text"),
+            CATEGORY,
             term("cost", "Cost", "money"),
             EVERY,
             term("renewal", "Next renewal or review", "date"),
@@ -123,6 +129,7 @@ pub const TEMPLATES: &[Template] = &[
         remind: DEFAULT_REMIND,
         fields: &[
             field("title", "Title", "text"),
+            CATEGORY,
             field("url", "Web address", "url"),
             field("username", "Username", "text"),
             field("password", "Password", "secret"),
@@ -138,6 +145,7 @@ pub const TEMPLATES: &[Template] = &[
         remind: 90,
         fields: &[
             field("title", "Title", "text"),
+            CATEGORY,
             field("holder", "Whose it is", "text"),
             term("number", "Number", "text"),
             term("issued", "Issued", "date"),
@@ -152,7 +160,7 @@ pub const TEMPLATES: &[Template] = &[
         summary: "notes",
         closing: "",
         remind: DEFAULT_REMIND,
-        fields: &[field("title", "Title", "text"), NOTES],
+        fields: &[field("title", "Title", "text"), CATEGORY, NOTES],
     },
 ];
 

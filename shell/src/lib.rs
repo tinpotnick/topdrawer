@@ -656,7 +656,7 @@ fn kind(value: &Value) -> &'static str {
 
 fn title(item: &Item) -> String {
     item.value("title")
-        .or_else(|| item.fields().find_map(|(_, f)| f.value().filter(|v| matches!(v, Value::Text(_)))))
+        .or_else(|| item.fields().filter(|(name, _)| *name != cover::CATEGORY).find_map(|(_, f)| f.value().filter(|v| matches!(v, Value::Text(_)))))
         .map(|v| first_line(&v.display()))
         .unwrap_or_else(|| "Untitled".into())
 }
@@ -736,6 +736,8 @@ fn space_view(space: &Replica, name: &str, today: Option<i64>) -> Json {
                 "due": due(item, today).map(|d| d.json()),
                 "conflict": item.fields().any(|(_, f)| !f.conflicts().is_empty()),
                 "pinned": cover::is_pinned(item),
+                // The category it has been put in, if any.
+                "category": item.value(cover::CATEGORY).map(|v| first_line(&v.display())).filter(|c| !c.is_empty()),
                 // When any of it was last written, by the clock of the
                 // device that wrote it: for listing by what changed last.
                 "changed": item.fields().flat_map(|(_, f)| f.history().map(|w| w.wall)).max().unwrap_or(0),

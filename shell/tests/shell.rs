@@ -77,6 +77,12 @@ fn set_up_lock_and_unlock() {
     assert_eq!(list["name"], "Mine");
     assert_eq!(list["items"][0]["title"], "Bins");
     assert_eq!(list["items"][0]["summary"], "Tuesdays");
+    // A category is listed with the item, and is never taken for its title.
+    let filed = add(&mut again, &space, "login", &[("category", "text", " Insurance "), ("username", "text", "bob")]);
+    let list = again.call("space", &json!({ "space": space, "today": TODAY }), NOW).unwrap();
+    let row = list["items"].as_array().unwrap().iter().find(|i| i["id"] == filed.as_str()).unwrap();
+    assert_eq!((row["category"].as_str(), row["title"].as_str()), (Some("Insurance"), Some("bob")));
+    assert!(list["items"][0]["category"].is_null());
     // When it was last written, for listing by what changed last.
     assert!(list["items"][0]["changed"].as_u64().unwrap() >= NOW);
 }

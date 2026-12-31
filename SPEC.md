@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.54 (2026-12-31). Everything here is open to change.
+Status: draft 0.55 (2026-12-31). Everything here is open to change.
 
 ## 1. The idea
 
@@ -2185,8 +2185,50 @@ items or more; below that the list is as it was.
   should be left off a short list; it is, for the same reason the letters
   are. And the rail waits for the letters to reach it, where the request
   had it always on screen.
-- **Not built: categories.** A view of the space by category was asked
-  for with these. Items have a kind and no category, so what a category
-  is has to be settled first.
+- Categories, asked for with these, are §21.
+- Tried in the screen tests and looked at in pictures of a phone and a
+  wide window. Not yet used by hand on a phone.
+
+## 21. Categories (asked for by the user; agreed and built 2026-12-31)
+
+A kind says what sort of thing an item is. It does not say what it is for:
+under Logins sit the insurer, the university and the work server. A
+category is the second way to cut the same space, in the household's own
+words.
+
+- **One category to an item, typed freely.** A detail called Category on
+  every kind of item, just under its title. One, not several: a card on
+  the grid then holds each item once and the counts add up. Open to being
+  overruled if things turn out to belong in two places.
+- **No fixed list.** The categories are whatever has been typed. While
+  typing, those already in use in the space are offered, so the same one
+  is not spelt two ways; the same word in another case is the same
+  category, shown as first met.
+- **Shared with the space.** It is an ordinary field of the item with the
+  name `category`, so it goes in the next file and merges like any other
+  edit. No change to the file format: an older app shows it as one more
+  detail on the item and keeps it. It goes out in a Credential Exchange
+  export as a custom field; the CSV of logins has no column for it.
+  Folders and tags in files from other apps are still not brought in as
+  categories (§16.2).
+- **Items or Categories**, a switch at the end of the search, shown once
+  anything in the space has a category. Categories is a grid two across:
+  the category's first letter, how many items, its name, the kinds inside
+  ("1 login, 2 policies"), and "Due soon" if anything in it is. What has
+  no category is one last card, "No category", which is also the way to
+  go through what is still to be sorted.
+- **The two cuts together.** Pressing a category goes to Items showing
+  that category only, with a line above saying which and "Show all". The
+  row of kinds then offers only the kinds that category holds, and
+  narrows within it; the order and the letters work as in any list. So:
+  category first, kind within it. The other way round, kind first, is the
+  row of kinds on the whole list.
+- **Search is across everything.** Typed while the grid is showing, it
+  lists matching items from the whole space, and matches a category's
+  name as well as an item's. Cleared, the grid is back.
+- The view and the category chosen last while the app is open and are
+  not kept.
+- Not built: giving a category to several items at once; renaming a
+  category everywhere in one go; a picture for a category.
 - Tried in the screen tests and looked at in pictures of a phone and a
   wide window. Not yet used by hand on a phone.
