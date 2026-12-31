@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.52 (2026-12-29). Everything here is open to change.
+Status: draft 0.53 (2026-12-31). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1880,6 +1880,12 @@ standard form, and nothing is dropped without being named.
 - **CSV** columns are found by name, so the layouts of Chrome, Firefox,
   Bitwarden and others are read. A cell that a spreadsheet would run as a
   formula is written with a leading apostrophe.
+- **What stands between the cells is worked out, not assumed** (built
+  2026-12-31; found in use, when one provider's file with semicolons was
+  refused). Commas, semicolons, tabs and upright bars are read: whichever
+  the heading line has most of outside quotes, the comma winning a tie. A
+  first line of `sep=;`, which spreadsheets write, is taken at its word.
+  Out, it is always commas. Not handled: a file that is not UTF-8.
 
 ### 16.2 Behaviour
 

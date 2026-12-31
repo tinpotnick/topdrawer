@@ -864,6 +864,11 @@ fn a_list_of_passwords_in_and_out() {
 
     // Out again in the same layout; anything that is not a login is counted as left.
     add(&mut shell, &space, "note", &[("title", "text", "=A note")]);
+    // Semicolons between the cells are read as well as commas.
+    let semi = "Title;Website;Login;Password\nGas board;https://gas.example;bob;\"semi;colon\"\n";
+    let seen = shell.call("import_read", &json!({ "data": b64(semi.as_bytes()) }), NOW).unwrap();
+    assert_eq!((seen["format"].as_str(), seen["count"].as_u64()), (Some("CSV"), Some(1)));
+
     let out = shell.call("export", &json!({ "space": space, "format": "csv" }), NOW).unwrap();
     assert_eq!((out["count"].as_u64(), out["left"].as_u64(), out["ending"].as_str()), (Some(2), Some(1), Some("csv")));
     let text_out = String::from_utf8(topdrawer_core::crypto::b64_decode(out["data"].as_str().unwrap()).unwrap()).unwrap();

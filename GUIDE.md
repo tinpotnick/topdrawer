@@ -291,7 +291,8 @@ Top Drawer reads three kinds of file:
   It carries logins, verification codes, notes, cards and passports.
 - **1Password** files, which end in `.1pux`.
 - **CSV**, a plain list of logins. Chrome, Edge, Firefox, Google Password
-  Manager and most password apps can save one.
+  Manager and most password apps can save one. It does not matter whether
+  the app puts commas, semicolons or tabs between the details.
 
 Before anything is added, Top Drawer shows what it found and asks which
 space to put it in. It also lists anything it cannot take, by name, so

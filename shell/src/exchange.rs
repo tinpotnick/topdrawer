@@ -187,7 +187,40 @@ fn import(args: &Json, now: u64, open: &mut Open, store: &crate::store::Store, e
 
 // ---- CSV -------------------------------------------------------------------
 
+/// What stands between the cells. Most apps write commas; some, and
+/// spreadsheets in countries where the comma is the decimal mark, write
+/// semicolons; a few write tabs or upright bars. It is whichever of those
+/// the heading line has most of, outside quotes. A first line of `sep=;`,
+/// which spreadsheets write to say so outright, is taken at its word.
+fn csv_separator(text: &str) -> (char, &str) {
+    const KNOWN: [char; 4] = [',', ';', '\t', '|'];
+    let first = text.lines().next().unwrap_or("");
+    if let Some(said) = first.trim().strip_prefix("sep=") {
+        let mut chars = said.chars();
+        if let (Some(c), None) = (chars.next(), chars.next()) {
+            if KNOWN.contains(&c) {
+                return (c, text[first.len()..].trim_start_matches(['\r', '\n']));
+            }
+        }
+    }
+    let mut counts = [0usize; 4];
+    let mut quoted = false;
+    for c in first.chars() {
+        if c == '"' {
+            quoted = !quoted;
+        } else if !quoted {
+            if let Some(i) = KNOWN.iter().position(|k| *k == c) {
+                counts[i] += 1;
+            }
+        }
+    }
+    // The comma wins a tie, as the usual one.
+    let best = (0..4).rev().max_by_key(|&i| counts[i]).unwrap_or(0);
+    (KNOWN[best], text)
+}
+
 fn csv_rows(text: &str) -> Vec<Vec<String>> {
+    let (sep, text) = csv_separator(text);
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut cell = String::new();
@@ -200,7 +233,7 @@ fn csv_rows(text: &str) -> Vec<Vec<String>> {
                 chars.next();
             }
             '"' => quoted = !quoted,
-            ',' if !quoted => row.push(std::mem::take(&mut cell)),
+            c if c == sep && !quoted => row.push(std::mem::take(&mut cell)),
             '\r' if !quoted => {}
             '\n' if !quoted => {
                 row.push(std::mem::take(&mut cell));
@@ -773,6 +806,23 @@ mod tests {
         assert_eq!(rows[1], ["Bank, the", "https://b.example", "bob", "pa\"ss,word", "line one\nline two"]);
         assert_eq!(csv_cell("pa\"ss,word"), "\"pa\"\"ss,word\"");
         assert_eq!(csv_cell("=1+1"), "'=1+1");
+    }
+
+    // Found in use: one provider's file had semicolons between the cells,
+    // and was refused as not a file Top Drawer could read.
+    #[test]
+    fn csv_with_other_separators() {
+        let want = [vec!["name", "url", "username", "password"], vec!["Bank, the", "https://b.example", "bob", "pa;ss|word"]];
+        for sep in [";", "\t", "|", ","] {
+            let text = format!("name{sep}url{sep}username{sep}password\r\n\"Bank, the\"{sep}https://b.example{sep}bob{sep}\"pa;ss|word\"\n");
+            assert_eq!(csv_rows(&text), want, "separator {sep:?}");
+        }
+        // A spreadsheet's own first line saying which it is.
+        assert_eq!(csv_rows("sep=;\r\nname;password\nBank;a,b\n"), [vec!["name", "password"], vec!["Bank", "a,b"]]);
+        // A comma inside a quoted heading does not make it a comma file.
+        assert_eq!(csv_rows("\"name, full\";password\nBank;pw\n")[1], ["Bank", "pw"]);
+        // One column is still read.
+        assert_eq!(csv_rows("password\npw\n"), [vec!["password"], vec!["pw"]]);
     }
 
     #[test]
