@@ -55,6 +55,13 @@ mod device {
             .map_err(|e| e.to_string())
     }
 
+    /// Put the app away, as the back button does from the first screen.
+    /// It is not closed: it is there again when it is next opened.
+    #[tauri::command(async)]
+    pub fn leave(look: tauri::State<'_, Look>) -> Res {
+        look.0.run_mobile_plugin::<Json>("leave", json!({})).map_err(|e| e.to_string())
+    }
+
     /// Tell the phone what to say and when, with the app shut. `items` is a
     /// JSON list of titles and times, never an item's details.
     #[tauri::command(async)]
@@ -225,6 +232,12 @@ mod device {
     /// A computer's window has no bars of ours to colour.
     #[tauri::command]
     pub fn set_bars(_top: String, _bottom: String, _top_light: bool, _bottom_light: bool) -> Res {
+        Ok(json!({}))
+    }
+
+    /// A computer has no back button to put the window away with.
+    #[tauri::command]
+    pub fn leave() -> Res {
         Ok(json!({}))
     }
 
@@ -715,6 +728,7 @@ pub fn run() {
             device::set_reminders,
             device::reminders_allowed,
             device::set_bars,
+            device::leave,
             device::notify
         ])
         .run(tauri::generate_context!())

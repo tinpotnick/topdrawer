@@ -102,7 +102,7 @@ export async function fakeDesktop(page, files = []) {
   await page.addInitScript((files) => {
     const fake = { files, calls: [], saved: [] };
     window.__fake = fake;
-    window.__TAURI__ = { event: { listen: async () => {} }, core: { invoke: async (command, args) => {
+    window.__TAURI__ = { event: { listen: async () => {} }, app: { onBackButtonPress: async (press) => { fake.back = press; } }, core: { invoke: async (command, args) => {
       if (command === 'call') {
         const reply = await (await fetch('/call', { method: 'POST', body: JSON.stringify(args) })).json();
         if ('error' in reply) throw reply.error;

@@ -38,6 +38,10 @@ is lost. The unlock screen covers what you were doing, and says so. Unlock,
 and it is all there as you left it. This also means you can switch to
 another app to look something up for as long as you need.
 
+**Going back.** Your phone's back button or swipe takes you one step
+back: it closes whatever is open on top, then goes to the screen before.
+From the first screen it puts Top Drawer away, as with any app.
+
 ## On a computer
 
 This guide describes the phone. On a computer, or any window wide enough,

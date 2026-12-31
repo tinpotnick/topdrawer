@@ -34,4 +34,12 @@ class LookPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.reject("The colours could not be set.")
     }
   }
+
+  // The back button on the first screen: the app goes to the background,
+  // as any app does. It is not closed.
+  @Command
+  fun leave(invoke: Invoke) {
+    activity.runOnUiThread { activity.moveTaskToBack(true) }
+    invoke.resolve(JSObject())
+  }
 }
