@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.53 (2026-12-31). Everything here is open to change.
+Status: draft 0.54 (2026-12-31). Everything here is open to change.
 
 ## 1. The idea
 
@@ -2150,3 +2150,43 @@ there waits in memory, shown as "Attached when you save", and is attached
 after the item is saved. If one will not attach, the item is still saved
 and the person is told which did not go on.
 
+## 20. Finding the way in a long list (asked for by the user; built 2026-12-31)
+
+A space with a handful of items needs nothing but the list. One with
+dozens needs a way in. All of this appears only when a space holds six
+items or more; below that the list is as it was.
+
+- **Letters.** In letter order, when six or more items are listed below
+  the pinned ones, they are filed under their first letter, each letter a
+  heading that stays at the top while its items pass. An accent is
+  ignored (É is under E); anything starting with a figure or a mark is
+  under #, which comes first. Pinned items stay in their own list above
+  (§18) and are not filed.
+- **The rail.** Down the right edge, the letters in use and no others. It
+  stays where it is while the list moves and marks the letter being read.
+  Pressing a letter goes to it; a finger drawn down the rail goes through
+  them with the letter shown large beside it. Near the end of a list a
+  late letter cannot be brought to the top, so the one pressed is the one
+  marked until the list is moved again. The rail is not shown until the
+  letters have come up level with it, so it never lies over the strips
+  and cards above the list; and it goes whenever the letters go.
+- **Kinds.** One row under the search: All, then Logins, Policies,
+  Subscriptions, IDs and Notes, but only the kinds the space has. The row
+  scrolls sideways. The choice lasts while the app is open and is not kept.
+- **Order.** At the right of that row: A to Z, Due soonest (dated items
+  first, the soonest at the top, the rest after in letter order), and
+  Recently changed. Kept on the device, the same for every space.
+  "Changed" goes by the clock of whichever device wrote last, so two
+  devices with clocks apart can disagree by that much.
+- **What is coming up gives way.** The cards show only while the list is
+  whole, unsearched and in letter order, so that anything asked for is at
+  the top. The strips (a file to send, backup) stay.
+- **Different from what was asked:** the request did not say the row
+  should be left off a short list; it is, for the same reason the letters
+  are. And the rail waits for the letters to reach it, where the request
+  had it always on screen.
+- **Not built: categories.** A view of the space by category was asked
+  for with these. Items have a kind and no category, so what a category
+  is has to be settled first.
+- Tried in the screen tests and looked at in pictures of a phone and a
+  wide window. Not yet used by hand on a phone.

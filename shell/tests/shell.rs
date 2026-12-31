@@ -77,6 +77,8 @@ fn set_up_lock_and_unlock() {
     assert_eq!(list["name"], "Mine");
     assert_eq!(list["items"][0]["title"], "Bins");
     assert_eq!(list["items"][0]["summary"], "Tuesdays");
+    // When it was last written, for listing by what changed last.
+    assert!(list["items"][0]["changed"].as_u64().unwrap() >= NOW);
 }
 
 #[test]
