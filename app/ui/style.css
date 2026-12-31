@@ -235,7 +235,25 @@ input::placeholder, textarea::placeholder { color: var(--soft); opacity: 0.75; f
 }
 .find input { flex: 1; min-width: 0; min-height: 44px; border: 0; background: none; outline: none; color: var(--ink); }
 .find input::-webkit-search-cancel-button { display: none; }
-.find:focus-within { box-shadow: 0 0 0 2px var(--accent); }
+.find:has(input:focus) { box-shadow: 0 0 0 2px var(--accent); }
+
+/* The search, with Items or Categories at its end. */
+.find > label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.views { flex: none; display: flex; margin-right: -12px; padding: 3px; border-radius: 999px; background: var(--tone); }
+.views button { min-height: 38px; padding: 0 11px; border: 0; border-radius: 999px; background: none; color: var(--soft); font: inherit; font-size: 0.8125rem; font-weight: 650; cursor: pointer; }
+.views button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgb(0 0 0 / 14%); }
+/* The space by category: two cards across. */
+.cat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding: 14px; border: 0; border-radius: 22px; background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.cat-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; margin-bottom: 8px; }
+.initial { font-size: 1.25rem; font-weight: 800; }
+.cat-count { font-size: 0.8125rem; font-weight: 600; color: var(--soft); }
+.cat-name { max-width: 100%; font-size: 1.0625rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-sub { font-size: 0.8125rem; color: var(--soft); }
+/* Above the list while it shows one category only. */
+.picked { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 14px; padding: 8px 8px 8px 16px; border-radius: 999px; background: var(--tone); }
+.picked span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picked .link { flex: none; min-height: 36px; padding: 0 10px; }
 
 /* Under the search: the kinds to show, scrolling sideways, and the order. */
 .sift { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
@@ -506,7 +524,7 @@ body.wide #list {
 .list-top h1 { font-size: 1.625rem; }
 .list-top .btn.add { min-height: 44px; padding: 0 18px 0 14px; border-radius: 999px; }
 #list .find { margin-top: 16px; box-shadow: none; }
-#list .find:focus-within { box-shadow: 0 0 0 2px var(--accent); }
+#list .find:has(input:focus) { box-shadow: 0 0 0 2px var(--accent); }
 
 body.wide #app {
   max-width: none; min-height: 0; margin: 0; overflow-y: auto;

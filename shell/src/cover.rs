@@ -19,6 +19,9 @@ pub const ACCOUNT: &str = "account";
 pub const REMIND: &str = "remind";
 /// Present on an item kept at the top of its space's list.
 pub const PINNED: &str = "pinned";
+/// The category a person has put the item in. An ordinary field, shown
+/// and edited like any other.
+pub const CATEGORY: &str = "category";
 
 /// Fields the interface never lists among an item's details.
 pub const HIDDEN: &[&str] = &[CLOSED, CLOSED_WHY, RENEWED, ACCOUNT, PINNED];

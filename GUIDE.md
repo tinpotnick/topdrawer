@@ -91,6 +91,22 @@ Once a space has six things or more, there is more to help:
 While you are searching, or have picked a kind or another order, the
 **Coming up** cards step aside so that what you asked for is at the top.
 
+### Categories
+
+A kind says what something is: a login, a policy. A category says what it
+is for: Insurance, Car, Work. You make them up yourself.
+
+To give something a category, edit it and fill in **Category**. As you
+type, the ones you have already used are offered. Use the same word and
+the things go together. Everyone in the space sees the same categories.
+
+Once anything has a category, the search has **Items** and **Categories**
+at its end. **Categories** shows a card for each, with how many things it
+holds and a **Due soon** mark if anything in it needs doing. Press a card
+to see what is in it; the row of kinds then narrows within that category.
+**Show all** takes you back to everything. The card **No category** holds
+whatever you have not sorted yet.
+
 ## Adding things
 
 Press the **+** button at the bottom and choose what it is:
@@ -682,6 +698,8 @@ address in your browser.
 - Bringing attached files across when importing from another app.
 - A setting for the size of the words. The screens no longer enlarge
   under two fingers.
+- Giving a category to several things at once, or renaming a category
+  everywhere in one go.
 - Passkeys.
 - Moving straight from another app on the same phone without a file.
 - iPhone.
