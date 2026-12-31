@@ -101,6 +101,7 @@ const ICONS = {
   policy: '<path d="M12 3l7 3v5c0 4.5-2.9 8.3-7 10-4.1-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
   login: '<circle cx="8" cy="14" r="4"/><path d="M11 11l9-9M16 6l3 3M14 8l2 2"/>',
   identity: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="11" r="2"/><path d="M6 16c.6-1.5 1.7-2 3-2s2.4.5 3 2M15 10h3M15 14h3"/>',
+  sort: '<path d="M4 7h13M4 12h9M4 17h5M18 10v9M15 16l3 3 3-3"/>',
   note: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 16h5"/>',
   document: '<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/>',
   picture: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.5"/><path d="M4 17l5-4 4 3 3-2 4 3"/>',
@@ -847,6 +848,106 @@ function openItem(space, item) {
 
 // What was typed in the search box, kept while the list is drawn again.
 let finding = { space: '', text: '' };
+// Which kind of item the list is narrowed to, for as long as the app is open.
+let sifting = { space: '', type: 'all' };
+const MANY = 6;
+const KIND_NAMES = [['login', 'Logins'], ['policy', 'Policies'], ['subscription', 'Subscriptions'], ['identity', 'IDs'], ['note', 'Notes']];
+const ORDERS = [['az', 'A to Z'], ['due', 'Due soonest'], ['changed', 'Recently changed']];
+const ORDER_SHORT = { az: 'A to Z', due: 'Due', changed: 'Changed' };
+const byTitle = (x, y) => x.title.localeCompare(y.title, undefined, { sensitivity: 'base', numeric: true });
+/// The letter an item is filed under: its first, without any accent, or #
+/// for one that starts with a figure or a mark.
+function letterOf(title) {
+  const first = title.trim().normalize('NFD').charAt(0).toUpperCase();
+  return first >= 'A' && first <= 'Z' ? first : '#';
+}
+
+/// The letters down the right edge of a long list. Pressing one goes to
+/// it; a finger drawn down the rail goes through them, with the letter
+/// shown large beside it. The one being read is marked as the list moves.
+function letterRail(rows) {
+  const rail = h('nav.rail', { 'aria-label': 'Jump to a letter', hidden: true });
+  const bubble = h('div.rail-letter', { hidden: true, 'aria-hidden': 'true' });
+  let groups = [];
+  const stuck = () => (isWide() ? listPane.getBoundingClientRect().top : 0) + 4;
+  const place = () => {
+    if (rail.hidden) return;
+    const box = (isWide() ? listPane : app).getBoundingClientRect();
+    rail.style.left = `${Math.round(Math.min(box.right, innerWidth) - rail.offsetWidth - 2)}px`;
+    bubble.style.left = `${Math.round(Math.min(box.right, innerWidth) - rail.offsetWidth - 62)}px`;
+  };
+  const mark = () => {
+    if (!rail.isConnected) return stop();
+    if (rail.hidden) return;
+    // It waits until the letters have come up level with it, so that it
+    // never lies over what is above the list.
+    rail.classList.toggle('wait', groups.length > 0 && groups[0].head.getBoundingClientRect().top > rail.getBoundingClientRect().bottom);
+    let current = groups[0];
+    for (const group of groups) if (group.head.getBoundingClientRect().top <= stuck() + 8) current = group;
+    // Near the end the list cannot move far enough to bring a late letter
+    // to the top. The one that was asked for is still the one marked,
+    // until the list is moved again.
+    if (chosen && groups.includes(chosen) && Math.abs(where() - chosenAt) < 2) current = chosen; else chosen = null;
+    for (const group of groups) group.button.setAttribute('aria-current', String(group === current));
+  };
+  let chosen = null;
+  let chosenAt = 0;
+  const where = () => (isWide() ? listPane.scrollTop : window.scrollY);
+  const jump = (group) => {
+    const top = group.head.getBoundingClientRect().top - stuck();
+    if (isWide()) listPane.scrollTop += top; else window.scrollBy(0, top);
+    chosen = group;
+    chosenAt = where();
+    mark();
+  };
+  // A finger drawn along the rail: whichever letter it is level with.
+  const under = (e) => {
+    const box = rail.getBoundingClientRect();
+    const at = Math.floor(((e.clientY - box.top) / box.height) * groups.length);
+    return groups[Math.min(groups.length - 1, Math.max(0, at))];
+  };
+  let drawing = false;
+  const scrub = (e) => {
+    const group = under(e);
+    if (!group) return;
+    jump(group);
+    bubble.textContent = group.letter;
+    bubble.style.top = `${Math.round(group.button.getBoundingClientRect().top - 14)}px`;
+    bubble.hidden = false;
+  };
+  rail.addEventListener('pointerdown', (e) => { drawing = true; try { rail.setPointerCapture(e.pointerId); } catch { /* not a real finger */ } scrub(e); });
+  rail.addEventListener('pointermove', (e) => { if (drawing) scrub(e); });
+  const lift = () => { drawing = false; bubble.hidden = true; };
+  rail.addEventListener('pointerup', lift);
+  rail.addEventListener('pointercancel', lift);
+  const onScroll = () => mark();
+  const stop = () => {
+    window.removeEventListener('scroll', onScroll);
+    listPane.removeEventListener('scroll', onScroll);
+    window.removeEventListener('resize', place);
+    bubble.remove();
+  };
+  window.addEventListener('scroll', onScroll, { passive: true });
+  listPane.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', place);
+  return {
+    rail,
+    show(letters) {
+      groups = letters;
+      rail.hidden = groups.length === 0;
+      rows.classList.toggle('railed', !rail.hidden);
+      // Keyboard and switch users press a letter; the pointer does the same through the rail itself.
+      rail.replaceChildren(...groups.map((group) => {
+        group.button = h('button', { type: 'button', 'aria-label': `Go to ${group.letter === '#' ? 'figures' : group.letter}`, onclick: () => jump(group) }, group.letter);
+        return group.button;
+      }));
+      if (!bubble.isConnected) document.body.append(bubble);
+      // Placed once it is on the page and has a size.
+      requestAnimationFrame(() => { place(); mark(); });
+    },
+  };
+}
+
 
 async function showHome(state = {}) {
   const space = currentSpace();
@@ -974,15 +1075,24 @@ async function showHome(state = {}) {
     h('span.chev', null, icon('next', 20)));
 
   // Pinned items have a list of their own above the rest.
-  const anyPinned = list.items.some((it) => it.pinned);
-  const restName = anyPinned ? 'Everything else' : coming ? 'Everything' : `In ${space.name}`;
   const rows = h('div.lists');
-  const drawRows = (filter) => {
-    const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  // A short list needs no tools: under this many items there are no
+  // letters down the side and nothing to narrow or reorder it with.
+  const tools = list.items.length >= MANY;
+  if (sifting.space !== space.id) sifting = { space: space.id, type: 'all' };
+  let order = tools ? (localStorage.getItem('order') || 'az') : 'az';
+  if (!ORDERS.some(([value]) => value === order)) order = 'az';
+  const rail = letterRail(rows);
+  const drawRows = () => {
+    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const kind = tools ? sifting.type : 'all';
     const shown = list.items.filter((it) => {
       const text = `${it.title} ${it.summary || ''}`.toLowerCase();
-      return words.every((w) => text.includes(w));
+      return (kind === 'all' || it.type === kind) && words.every((w) => text.includes(w));
     });
+    if (order === 'due') shown.sort((x, y) => (x.due ? x.due.days : Infinity) - (y.due ? y.due.days : Infinity) || byTitle(x, y));
+    else if (order === 'changed') shown.sort((x, y) => y.changed - x.changed || byTitle(x, y));
+    else shown.sort((x, y) => letterOf(x.title).localeCompare(letterOf(y.title)) || byTitle(x, y));
     const card = (items) => h('div.card', null, items.map((it) => h('button.row', {
       'aria-current': String(it.id === state.item),
       onclick: () => openItem(space.id, it.id),
@@ -992,17 +1102,52 @@ async function showHome(state = {}) {
       h('span.chev', null, icon('next', 20)))));
     const pinned = shown.filter((it) => it.pinned);
     const rest = shown.filter((it) => !it.pinned);
+    // What is coming up gives way as soon as the list is being narrowed,
+    // searched or reordered, so that what was asked for is at the top.
+    const plain = words.length === 0 && kind === 'all' && order === 'az';
+    if (coming) coming.hidden = !plain;
+    const lettered = order === 'az' && rest.length >= MANY;
+    const letters = [];
+    const listed = [];
+    if (lettered) {
+      for (const it of rest) {
+        const letter = letterOf(it.title);
+        if (letters[letters.length - 1]?.letter !== letter) letters.push({ letter, items: [] });
+        letters[letters.length - 1].items.push(it);
+      }
+      for (const group of letters) {
+        group.head = h('h2.letter', null, group.letter);
+        listed.push(group.head, card(group.items));
+      }
+    } else if (rest.length > 0) {
+      listed.push(h('h2', null, list.items.some((it) => it.pinned) ? 'Everything else' : coming && plain ? 'Everything' : `In ${space.name}`), card(rest));
+    }
     rows.replaceChildren(
       ...(pinned.length > 0 ? [h('h2', null, 'Pinned'), card(pinned)] : []),
-      ...(rest.length > 0 ? [h('h2', null, restName), card(rest)] : []));
+      ...listed);
     if (shown.length === 0) rows.append(h('div.card', null, h('div.empty', null, 'Nothing matches.')));
+    rail.show(letters);
   };
 
   const search = h('input', {
     type: 'search', placeholder: `Search ${space.name}`, 'aria-label': `Search ${space.name}`,
     value: finding.space === space.id ? finding.text : '',
-    oninput: () => { finding = { space: space.id, text: search.value }; drawRows(search.value); },
+    oninput: () => { finding = { space: space.id, text: search.value }; drawRows(); },
   });
+
+  // One row under the search: what kind to show, and in what order.
+  const chip = ([type, label]) => h('button.chip', {
+    type: 'button', 'aria-pressed': String(sifting.type === type),
+    onclick: () => { sifting.type = type; for (const c of chips.children) c.setAttribute('aria-pressed', String(c === chips.children[KINDS.findIndex(([t]) => t === type)])); drawRows(); },
+  }, label);
+  const KINDS = [['all', 'All'], ...KIND_NAMES.filter(([type]) => list.items.some((it) => it.type === type))];
+  const chips = h('div.chips', { role: 'group', 'aria-label': 'Show' }, KINDS.map(chip));
+  // The order: a small button that says which it is, with the phone's own
+  // list of choices behind it.
+  const said = h('span', { 'aria-hidden': 'true' }, ORDER_SHORT[order]);
+  const sorter = h('select', { 'aria-label': 'Sort', onchange: () => { order = sorter.value; said.textContent = ORDER_SHORT[order]; localStorage.setItem('order', order); drawRows(); } },
+    ORDERS.map(([value, label]) => h('option', { value, selected: value === order }, label)));
+  const sift = tools && h('div.sift', null, chips, h('label.sorter', null, icon('sort', 18), said, sorter));
 
   let body;
   if (list.items.length === 0) {
@@ -1010,8 +1155,8 @@ async function showHome(state = {}) {
       h('strong', null, `Nothing in ${space.name} yet`),
       'Add an insurance policy, a login, a passport number or a note.');
   } else {
-    drawRows(search.value);
-    body = rows;
+    drawRows();
+    body = [rows, rail.rail];
   }
   const old = list.old.length > 0 && h('button.link.center.old', { onclick: () => oldSheet(space, list.old) }, `Old (${list.old.length})`);
 
@@ -1026,6 +1171,7 @@ async function showHome(state = {}) {
         h('button.icon-btn', { 'aria-label': `More for ${space.name}`, onclick: () => spaceMenu(space) }, icon('more')),
         h('button.btn.primary.add', { title: 'Add (Ctrl+N)', onclick: () => pickType(space) }, icon('plus', 20), 'Add')),
       h('label.find', null, icon('search', 20), search),
+      sift,
       notices, sync, owed, coming, paying,
       h('section.section', null, body),
       old);
@@ -1035,6 +1181,7 @@ async function showHome(state = {}) {
   draw(
     hero,
     h('label.find', null, icon('search', 20), search),
+    sift,
     notices,
     sync,
     owed,

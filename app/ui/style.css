@@ -237,6 +237,31 @@ input::placeholder, textarea::placeholder { color: var(--soft); opacity: 0.75; f
 .find input::-webkit-search-cancel-button { display: none; }
 .find:focus-within { box-shadow: 0 0 0 2px var(--accent); }
 
+/* Under the search: the kinds to show, scrolling sideways, and the order. */
+.sift { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.chips { display: flex; gap: 6px; flex: 1; min-width: 0; margin-left: -20px; padding: 2px 6px 2px 20px; overflow-x: auto; scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chip { flex: none; min-height: 40px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--card); color: var(--soft); font: inherit; font-size: 0.9375rem; font-weight: 600; cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.sorter { position: relative; flex: none; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px 0 10px; border-radius: 999px; background: var(--card); color: var(--soft); font-size: 0.9375rem; font-weight: 600; }
+.sorter span { color: var(--ink); }
+.sorter select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font: inherit; cursor: pointer; }
+.sorter:focus-within { box-shadow: 0 0 0 2px var(--accent); }
+
+/* A long list in letter order: each letter heads its own, and stays at the
+   top while its items pass under it. */
+.lists > h2.letter { position: sticky; top: var(--top, 0px); z-index: 1; margin: 0 -4px 8px; padding: 6px 8px; background: var(--page); color: var(--soft); font-size: 0.9375rem; }
+.lists > .card + h2.letter { margin-top: 10px; }
+body.wide .lists > h2.letter { top: -18px; }
+.lists.railed { padding-right: 14px; }
+/* The letters down the edge. It stays where it is while the list moves. */
+.rail { position: fixed; top: 50%; z-index: 2; transform: translateY(-50%); display: flex; flex-direction: column; padding: 4px 0; border-radius: 999px; background: color-mix(in srgb, var(--card) 88%, transparent); touch-action: none; user-select: none; }
+.rail button { width: 22px; height: min(20px, calc((100dvh - 260px) / 27)); padding: 0; border: 0; background: none; color: var(--soft); font: inherit; font-size: 0.6875rem; font-weight: 700; line-height: 1; cursor: pointer; }
+/* Not yet level with the letters: out of sight and out of reach. */
+.rail.wait { visibility: hidden; }
+.rail button[aria-current="true"] { color: var(--accent); font-size: 0.8125rem; }
+.rail-letter { position: fixed; z-index: 3; width: 52px; height: 52px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 1.5rem; font-weight: 800; pointer-events: none; }
+
 .empty { padding: 34px 20px; border-radius: 22px; background: var(--card); text-align: center; color: var(--soft); }
 .empty strong { display: block; margin-bottom: 4px; color: var(--ink); font-size: 1.0625rem; }
 

@@ -74,6 +74,23 @@ can tell where you are.
 The name of a space is yours: the other person can call the same space
 something different.
 
+### Finding something in a long list
+
+**Search** at the top looks through the names in the space.
+
+Once a space has six things or more, there is more to help:
+
+- The list is filed under letters, and the letters in use run down the
+  right-hand edge. Press one to go to it, or draw a finger down them.
+- Under the search is a row of kinds: **All**, **Logins**, **Policies**
+  and so on. Press one to see only that kind.
+- At the end of that row is the order. **A to Z** is the usual one.
+  **Due soonest** puts what needs doing first. **Recently changed** puts
+  what was last added or edited first.
+
+While you are searching, or have picked a kind or another order, the
+**Coming up** cards step aside so that what you asked for is at the top.
+
 ## Adding things
 
 Press the **+** button at the bottom and choose what it is:
