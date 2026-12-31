@@ -581,6 +581,25 @@ document.addEventListener('keydown', (e) => {
 
 window.addEventListener('popstate', () => { if (overview && !unlocking) { motion = 'back'; render(); } });
 
+/// The phone's back button or gesture: one step back from wherever this
+/// is. A panel over the screen closes; a screen goes back to the one
+/// before; a list narrowed to a category goes back to the categories, and
+/// those to the items. Only from the first screen does the app go away.
+/// Gives whether there was a step to take.
+let homeBack = null;
+function stepBack() {
+  // Locked, or asking to unlock: there is nothing to go back to.
+  if (!overview || unlocking) return false;
+  if (layer.firstChild) { closeSheet(); return true; }
+  const screen = history.state?.screen || 'home';
+  if (screen !== 'home') { history.back(); return true; }
+  return !!homeBack && homeBack();
+}
+// The page takes the back button over from Tauri, which would otherwise
+// go by the history alone and so close the app from under an open panel.
+tauri?.app?.onBackButtonPress?.(() => { if (!stepBack()) platform('leave').catch(() => {}); });
+
+
 // ---- reminders with the app shut --------------------------------------------
 
 const REMIND_AT_HOUR = 9;
@@ -1211,6 +1230,17 @@ async function showHome(state = {}) {
   const setView = () => { if (views) for (const b of views.children) b.setAttribute('aria-pressed', String(b.dataset.view === sifting.view)); };
   setView();
   const find = h('div.find', null, h('label', null, icon('search', 20), search), views);
+  // One step back within the list, for the phone's back button: out of a
+  // category to the categories, and from those to the items.
+  homeBack = () => {
+    if (!rows.isConnected) return false;
+    if (sifting.view === 'items' && sifting.category !== null) { sifting.category = null; sifting.view = 'categories'; }
+    else if (sifting.view === 'categories') sifting.view = 'items';
+    else return false;
+    setView();
+    drawRows();
+    return true;
+  };
 
   // The order: a small button that says which it is, with the phone's own
   // list of choices behind it.

@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.55 (2026-12-31). Everything here is open to change.
+Status: draft 0.56 (2026-12-31). Everything here is open to change.
 
 ## 1. The idea
 
@@ -1620,6 +1620,29 @@ that still enlarges, and it does that for itself (§19).
 Not settled: this takes away the only way there was to make the words
 larger. Whether the app follows the text size set on the phone has not
 been checked on a phone, and there is no text size setting in the app.
+
+### 13.9 The phone's back button (built 2026-12-31)
+
+Found in use: Back closed the app from places where a step back was
+expected. Each screen was already a step in the history, but a panel over
+a screen, the camera, a picture being looked at and a list narrowed to a
+category were not, so from those Back went by the history alone.
+
+The page now takes the back button itself. One press is one step back
+from wherever this is:
+
+1. a panel over the screen (a menu, a question, the camera, a picture)
+   closes;
+2. otherwise a screen goes back to the one before;
+3. otherwise, on the list, a category goes back to the categories, and
+   the categories to the items;
+4. otherwise the app goes to the background. It is not closed, and locks
+   on its usual timing.
+
+While the app is locked, Back puts it away. A panel with something half
+typed is closed by Back as it is by the cross; nothing asks first.
+
+Tried in the screen tests with the button faked. Not yet on a phone.
 
 ## 14. Keeping things covered (agreed 2026-12-11; built, see §14.7)
 

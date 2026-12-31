@@ -1,5 +1,5 @@
 // The space by category, and by kind within a category (SPEC.md §21).
-import { test, expect, signIn, WIDE, PHONE, inDays } from './helpers.js';
+import { test, expect, signIn, fakeDesktop, WIDE, PHONE, inDays } from './helpers.js';
 
 test.use({ viewport: PHONE });
 
@@ -90,10 +90,49 @@ test('a category is given while editing, from those already in use', async ({ pa
   expect(await page.$$eval('#categories option', (o) => o.map((x) => x.value))).toEqual(['Dev', 'Insurance', 'Uni']);
   await box.fill('Money');
   await page.click('.dock button');
+  // Saving goes back to the item by itself; wait for that before going on.
+  await expect(page.locator('.hero-item h1')).toHaveText('Bank');
+  await expect(page.locator('form.edit')).toHaveCount(0);
   await page.goBack();
   await page.click('.views button:has-text("Categories")');
   await expect(page.locator('.cat .cat-name')).toHaveText(['Dev', 'Insurance', 'Money', 'Uni', 'No category']);
   await page.click('.cat:has-text("Insurance")');
+});
+
+// Found in use: the phone's back button closed the app from anywhere but
+// an item. It now goes back one step from wherever it is.
+test('the back button goes one step back, and leaves only from the first screen', async ({ page, device }) => {
+  const { d } = await sortedSpace(device);
+  await fakeDesktop(page);
+  await signIn(page, d);
+  const back = () => page.evaluate(() => window.__fake.back());
+  const left = () => page.evaluate(() => window.__fake.calls.filter((c) => c === 'leave').length);
+
+  // Out of a category to the categories, and from those to the items.
+  await page.click('.views button:has-text("Categories")');
+  await page.click('.cat:has-text("Insurance")');
+  await expect(page.locator('.picked')).toBeVisible();
+  await back();
+  await expect(page.locator('.cat')).toHaveCount(4);
+  await back();
+  await expect(page.locator('.views button[aria-pressed="true"]')).toHaveText('Items');
+  await expect(page.locator('.lists .row')).toHaveCount(8);
+  expect(await left()).toBe(0);
+
+  // A panel over an item closes first; then the item; the app is still there.
+  await page.click('.row:has-text("Bank")');
+  await page.click('button[aria-label="More for Bank"]');
+  await expect(page.locator('#layer .sheet')).toBeVisible();
+  await back();
+  await expect(page.locator('#layer .sheet')).toHaveCount(0);
+  await expect(page.locator('.hero-item h1')).toHaveText('Bank');
+  await back();
+  await expect(page.locator('.lists .row')).toHaveCount(8);
+  expect(await left()).toBe(0);
+
+  // From the first screen, with nothing open, the app is put away.
+  await back();
+  await expect.poll(left).toBe(1);
 });
 
 test.describe('in a wide window', () => {
