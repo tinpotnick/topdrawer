@@ -90,6 +90,9 @@ test('a category is given while editing, from those already in use', async ({ pa
   expect(await page.$$eval('#categories option', (o) => o.map((x) => x.value))).toEqual(['Dev', 'Insurance', 'Uni']);
   await box.fill('Money');
   await page.click('.dock button');
+  // Saving goes back to the item by itself; wait for that before going on.
+  await expect(page.locator('.hero-item h1')).toHaveText('Bank');
+  await expect(page.locator('form.edit')).toHaveCount(0);
   await page.goBack();
   await page.click('.views button:has-text("Categories")');
   await expect(page.locator('.cat .cat-name')).toHaveText(['Dev', 'Insurance', 'Money', 'Uni', 'No category']);
