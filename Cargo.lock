@@ -740,7 +740,7 @@ dependencies = [
 
 [[package]]
 name = "td"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "clap",
  "getrandom",
@@ -749,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "topdrawer-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -766,7 +766,7 @@ dependencies = [
 
 [[package]]
 name = "topdrawer-shell"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "ciborium",
  "getrandom",
