@@ -50,22 +50,23 @@ test('a space is seen by category, then by kind within one', async ({ page, devi
   await expect(page.locator('.due-card')).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
-  // Into one: its items, a line saying so, and only the kinds it has.
+  // Into one: its items and a line saying so. Kinds are the other way
+  // in, and are not offered inside a category; the order still is.
   await page.click('.cat:has-text("Insurance")');
   await expect(page.locator('.views button[aria-pressed="true"]')).toHaveText('Items');
   await expect(page.locator('.picked')).toContainText('Category: Insurance');
   expect(await titles(page)).toEqual(['Aviva', 'Car insurance', 'Home insurance']);
-  await expect(page.locator('.chip')).toHaveText(['All', 'Logins', 'Policies']);
-  await page.click('.chip:has-text("Policies")');
-  expect(await titles(page)).toEqual(['Car insurance', 'Home insurance']);
+  await expect(page.locator('.chips')).toBeHidden();
+  await expect(page.locator('.sorter')).toBeVisible();
 
-  // Show all: everything again, and the kind chosen no longer narrows it away.
+  // Show all: everything again, with the kinds back and none chosen.
   await page.click('.picked button:has-text("Show all")');
   await expect(page.locator('.picked')).toBeHidden();
-  await expect(page.locator('.chip')).toHaveText(['All', 'Logins', 'Policies', 'Notes']);
+  await expect(page.locator('.chip[aria-pressed="true"]')).toHaveText('All');
+  expect((await titles(page)).length).toBe(8);
+  await page.click('.chip:has-text("Policies")');
   expect(await titles(page)).toEqual(['Car insurance', 'Home insurance']);
   await page.click('.chip:has-text("All")');
-  expect((await titles(page)).length).toBe(8);
 
   // Typing while the categories are showing searches everything, by category name too.
   await page.click('.views button:has-text("Categories")');

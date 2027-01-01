@@ -1108,9 +1108,9 @@ async function showHome(state = {}) {
 
   // Pinned items have a list of their own above the rest.
   const rows = h('div.lists');
-  // A short list needs no tools: under this many items there are no
-  // letters down the side and nothing to narrow or reorder it with.
-  const tools = list.items.length >= MANY;
+  // The kinds and the order are there whenever there is anything to list,
+  // always the same ones, so that nobody has to work out when they appear.
+  const tools = list.items.length > 0;
   if (sifting.space !== space.id) sifting = { space: space.id, type: 'all', view: 'items', category: null };
   // Categories as the household has named them. The same word in another
   // case is the same category; the first spelling met is the one shown.
@@ -1128,8 +1128,12 @@ async function showHome(state = {}) {
     const grid = sifting.view === 'categories' && words.length === 0;
     const within = sifting.view === 'items' ? sifting.category : null;
     const inCategory = list.items.filter((it) => within === null || categoryKey(it) === within);
-    drawChips(inCategory);
-    const kind = tools && KINDS().some(([type]) => type === sifting.type) ? sifting.type : 'all';
+    // Kinds and categories are two separate ways in: inside a category
+    // there are no kinds to pick.
+    if (within !== null) sifting.type = 'all';
+    const kind = sifting.type;
+    chips.hidden = within !== null;
+    for (const chip of chips.children) chip.setAttribute('aria-pressed', String(chip.dataset.kind === kind));
     cards.hidden = !grid;
     rows.hidden = grid;
     if (sift) sift.hidden = grid;
@@ -1180,7 +1184,8 @@ async function showHome(state = {}) {
     rows.replaceChildren(
       ...(pinned.length > 0 ? [h('h2', null, 'Pinned'), card(pinned)] : []),
       ...listed);
-    if (shown.length === 0) rows.append(h('div.card', null, h('div.empty', null, 'Nothing matches.')));
+    if (shown.length === 0) rows.append(h('div.card', null, h('div.empty', null,
+      words.length === 0 && kind !== 'all' ? `No ${KIND_NAMES.find(([type]) => type === kind)[1].toLowerCase().replace('ids', 'IDs')} in ${space.name}.` : 'Nothing matches.')));
     rail.show(letters);
   };
 
@@ -1190,19 +1195,12 @@ async function showHome(state = {}) {
     oninput: () => { finding = { space: space.id, text: search.value }; drawRows(); },
   });
 
-  // One row under the search: what kind to show, and in what order. Only
-  // the kinds there are in what is being looked at.
-  let kindsNow = [['all', 'All']];
-  const KINDS = () => kindsNow;
-  const chips = h('div.chips', { role: 'group', 'aria-label': 'Show' });
-  const drawChips = (among) => {
-    kindsNow = [['all', 'All'], ...KIND_NAMES.filter(([type]) => among.some((it) => it.type === type))];
-    const now = kindsNow.some(([type]) => type === sifting.type) ? sifting.type : 'all';
-    chips.replaceChildren(...kindsNow.map(([type, label]) => h('button.chip', {
-      type: 'button', 'aria-pressed': String(now === type),
+  // One row under the search: what kind to show, and in what order.
+  const chips = h('div.chips', { role: 'group', 'aria-label': 'Show' },
+    [['all', 'All'], ...KIND_NAMES].map(([type, label]) => h('button.chip', {
+      type: 'button', 'data-kind': type, 'aria-pressed': String(sifting.type === type),
       onclick: () => { sifting.type = type; drawRows(); },
     }, label)));
-  };
 
   // The space by category: a card for each, and one for what has none.
   const cards = h('div.cat-grid', { hidden: true });

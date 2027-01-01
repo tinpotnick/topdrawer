@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.56 (2026-12-31). Everything here is open to change.
+Status: draft 0.57 (2027-01-01). Everything here is open to change.
 
 ## 1. The idea
 
@@ -2176,8 +2176,15 @@ and the person is told which did not go on.
 ## 20. Finding the way in a long list (asked for by the user; built 2026-12-31)
 
 A space with a handful of items needs nothing but the list. One with
-dozens needs a way in. All of this appears only when a space holds six
-items or more; below that the list is as it was.
+dozens needs a way in.
+
+As first built, all of this appeared only once a space held six items.
+The user's experience is that a control which comes and goes by a rule
+nobody was told reads as a fault, and the row of kinds left out whichever
+kinds a space did not have, so it differed from space to space as well.
+Since draft 0.57 the row of kinds and the order are there in every space
+that holds anything, always the same. Only the letters still wait for a
+list long enough to need them.
 
 - **Letters.** In letter order, when six or more items are listed below
   the pinned ones, they are filed under their first letter, each letter a
@@ -2193,9 +2200,11 @@ items or more; below that the list is as it was.
   marked until the list is moved again. The rail is not shown until the
   letters have come up level with it, so it never lies over the strips
   and cards above the list; and it goes whenever the letters go.
-- **Kinds.** One row under the search: All, then Logins, Policies,
-  Subscriptions, IDs and Notes, but only the kinds the space has. The row
-  scrolls sideways. The choice lasts while the app is open and is not kept.
+- **Kinds.** One row under the search: All, Logins, Policies,
+  Subscriptions, IDs and Notes, every one of them whatever the space
+  holds. A kind there is none of says so ("No policies in Home."). The
+  row scrolls sideways. The choice lasts while the app is open and is not
+  kept.
 - **Order.** At the right of that row: A to Z, Due soonest (dated items
   first, the soonest at the top, the rest after in letter order), and
   Recently changed. Kept on the device, the same for every space.
@@ -2240,12 +2249,13 @@ words.
   ("1 login, 2 policies"), and "Due soon" if anything in it is. What has
   no category is one last card, "No category", which is also the way to
   go through what is still to be sorted.
-- **The two cuts together.** Pressing a category goes to Items showing
-  that category only, with a line above saying which and "Show all". The
-  row of kinds then offers only the kinds that category holds, and
-  narrows within it; the order and the letters work as in any list. So:
-  category first, kind within it. The other way round, kind first, is the
-  row of kinds on the whole list.
+- **Two separate cuts.** Pressing a category goes to Items showing that
+  category only, with a line above saying which and "Show all". The order
+  and the letters work as in any list. The row of kinds is not shown
+  inside a category, nor over the grid: kinds cut the whole list one way,
+  categories another, and the user asked for the two to be kept distinct
+  rather than combined (draft 0.57; before that the kinds narrowed within
+  a category). "Show all" brings the kinds back with All chosen.
 - **Search is across everything.** Typed while the grid is showing, it
   lists matching items from the whole space, and matches a category's
   name as well as an item's. Cleared, the grid is back.
