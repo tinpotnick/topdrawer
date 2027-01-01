@@ -82,15 +82,16 @@ something different.
 
 **Search** at the top looks through the names in the space.
 
-Once a space has six things or more, there is more to help:
+Under the search is a row of kinds: **All**, **Logins**, **Policies**,
+**Subscriptions**, **IDs** and **Notes**. Press one to see only that kind.
 
-- The list is filed under letters, and the letters in use run down the
-  right-hand edge. Press one to go to it, or draw a finger down them.
-- Under the search is a row of kinds: **All**, **Logins**, **Policies**
-  and so on. Press one to see only that kind.
-- At the end of that row is the order. **A to Z** is the usual one.
-  **Due soonest** puts what needs doing first. **Recently changed** puts
-  what was last added or edited first.
+At the end of that row is the order. **A to Z** is the usual one.
+**Due soonest** puts what needs doing first. **Recently changed** puts
+what was last added or edited first.
+
+Once six things or more are listed, they are filed under letters, and the
+letters in use run down the right-hand edge. Press one to go to it, or
+draw a finger down them.
 
 While you are searching, or have picked a kind or another order, the
 **Coming up** cards step aside so that what you asked for is at the top.
@@ -107,7 +108,8 @@ the things go together. Everyone in the space sees the same categories.
 Once anything has a category, the search has **Items** and **Categories**
 at its end. **Categories** shows a card for each, with how many things it
 holds and a **Due soon** mark if anything in it needs doing. Press a card
-to see what is in it; the row of kinds then narrows within that category.
+to see what is in it. The row of kinds is not there while you are inside a
+category: kinds are one way to look, categories are another.
 **Show all** takes you back to everything. The card **No category** holds
 whatever you have not sorted yet.
 

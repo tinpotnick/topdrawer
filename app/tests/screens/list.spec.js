@@ -20,13 +20,32 @@ const titles = (page) => page.$$eval('.lists .row .title', (t) => t.map((x) => x
 const letters = (page) => page.$$eval('.lists > h2', (h) => h.map((x) => x.textContent));
 const rail = (page) => page.$$eval('.rail button', (b) => b.map((x) => x.textContent));
 
-test('a short list has no letters, chips or order to choose', async ({ page, device }) => {
+test('a short list has the kinds and the order too, and no letters', async ({ page, device }) => {
   const d = await device();
   const space = await d.setUp();
   for (const title of ['Apple', 'Bank', 'Zoo']) await d.add(space, 'login', { title });
   await signIn(page, d);
   expect(await letters(page)).toEqual(['In Mine']);
   await expect(page.locator('.rail')).toBeHidden();
+  // The same row of kinds however little there is, so nobody has to
+  // wonder where it went.
+  await expect(page.locator('.chip')).toHaveText(['All', 'Logins', 'Policies', 'Subscriptions', 'IDs', 'Notes']);
+  await expect(page.locator('.sorter')).toBeVisible();
+  await page.click('.chip:has-text("Logins")');
+  expect(await titles(page)).toEqual(['Apple', 'Bank', 'Zoo']);
+  // A kind there is none of says so.
+  await page.click('.chip:has-text("Policies")');
+  await expect(page.locator('.lists .empty')).toHaveText('No policies in Mine.');
+  await page.click('.chip:has-text("IDs")');
+  await expect(page.locator('.lists .empty')).toHaveText('No IDs in Mine.');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('an empty space has no row of kinds', async ({ page, device }) => {
+  const d = await device();
+  await d.setUp();
+  await signIn(page, d);
+  await expect(page.locator('.empty')).toContainText('Nothing in Mine yet');
   await expect(page.locator('.sift')).toHaveCount(0);
 });
 
@@ -84,7 +103,7 @@ test('the list is narrowed by kind and put in another order', async ({ page, dev
   await signIn(page, d);
 
   // Only the kinds there are, and what is coming up while nothing is asked for.
-  await expect(page.locator('.chip')).toHaveText(['All', 'Logins', 'Policies', 'Notes']);
+  await expect(page.locator('.chip')).toHaveText(['All', 'Logins', 'Policies', 'Subscriptions', 'IDs', 'Notes']);
   await expect(page.locator('.due-card')).toHaveCount(1);
 
   await page.click('.chip:has-text("Policies")');
