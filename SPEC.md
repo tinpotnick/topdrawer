@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.57 (2027-01-01). Everything here is open to change.
+Status: draft 0.58 (2027-01-02). Everything here is open to change.
 
 ## 1. The idea
 
@@ -520,7 +520,7 @@ was given no warning either.
 **The level.** One number for the format of what passes between devices
 and is kept on them. It goes up by one whenever something is added that an
 earlier app could not take in. Level 1 is the first release; level 2 adds
-attached files. It is not the app's version: most releases change nothing
+attached files; level 3 adds the ML-KEM half of a device's box key (§7.9). It is not the app's version: most releases change nothing
 here.
 
 - Every bundle says what its sender **speaks** (its app's level) and what
@@ -574,7 +574,8 @@ installed.
 
 - **Signing key** (Ed25519), one per replica, long-lived. This *is* the
   replica's identity. It signs ops and bundles and is never used to encrypt.
-- **Box key** (X25519), one per replica, rotating. Used only to receive sealed
+- **Box key**, one per replica, rotating: an X25519 key and, since draft
+  0.58, an ML-KEM-768 key beside it (§7.9). Used only to receive sealed
   chain keys. A replica announces a new one with a `SetBoxKey` op, at the
   same time as each periodic change of its sending chain (§7.3). It keeps the
   old private half, to open keys sealed before the others heard, until every
@@ -628,7 +629,9 @@ generation. A rekey happens:
 The shared secret with the recipient's box key goes through HKDF (salt: both
 public keys; info `topdrawer/v1/seal`) to key XChaCha20-Poly1305. Space,
 sender, recipient, generation and counter are bound in as associated data. An
-entry is `ephemeral public key 32 ‖ nonce 24 ‖ ciphertext`. Anyone can make
+entry is `ephemeral public key 32 ‖ nonce 24 ‖ ciphertext`. That is the
+form for a box key with no ML-KEM half; one with both is sealed both ways,
+as §7.9 sets out. Anyone can make
 such an entry, so a received chain key is trusted only once the bundle it
 unlocks has passed the sender's signature check.
 
@@ -643,15 +646,17 @@ Adding a replica needs the two devices in the same room. Scanning a code off
 the other person's screen is what proves whose key it is; there is no remote
 introduction.
 
-1. **Joiner shows a QR, the *invite*** (`tdjoin:1:…`): its replica id, signing
-   public key, first box key, a one-time *pairing* box key, and the person and
-   device names it suggests.
+1. **Joiner shows a QR, the *invite*** (`TDJOIN:2:…`; `tdjoin:1:…` from an
+   app before draft 0.58): its replica id, signing public key, first box
+   key with its ML-KEM half, a one-time *pairing* box key, and the person
+   and device names it suggests.
 2. **Member scans it**, says whether this is a new person or another device
    of someone already in the space, and authors `AddReplica`.
 3. **Member shows a QR, its *card*** (`tdcard:1:…`): space id, its replica id
    and signing public key. Joiner scans it.
 4. **Member sends the welcome** as a file over any transport: sealed to the
-   pairing key, signed by the member. It contains every op the member holds
+   pairing key and the invite's ML-KEM key together (§7.9), signed by the
+   member. It contains every op the member holds
    (a snapshot, once those exist) and where every member's key chain has got
    to, the member's own included.
 5. **Joiner opens it.** It checks the signature against the key scanned in
@@ -740,6 +745,7 @@ transport cannot see who signed.
   Forward secrecy reaches back only as far as each device has caught up.
 - A sealed chain key is exposed until the box key it was sealed to is rotated
   out and deleted.
+- Signatures are Ed25519 alone (§7.9, "What this does not do").
 - Backups (§8) are not forward secret; that is what a backup is.
 - Metadata: size, timing, sender id and bundle counter are visible, and
   `spaceHint` links bundles of the same space.
@@ -771,7 +777,8 @@ in one file. The new device then removes the old one. It is pairing (§7.4),
 done for all spaces at once, with the removal added. The new device has an
 identity of its own; nothing is copied that would let it pass as the old.
 
-1. **The new device shows a code** (`tdmove:1:…`): an invite as in §7.4,
+1. **The new device shows a code** (`TDMOVE:2:…`; `tdmove:1:…` before
+   draft 0.58): an invite as in §7.4,
    under a prefix of its own so that it cannot be taken for a request to
    join one space, nor the other way about.
 2. **The old device scans it**, shows what will go, and on a second press
@@ -830,6 +837,143 @@ old device can move everything to a device of theirs: but they could
 already read everything on it. The move file is as safe to send as a
 welcome: it opens only with a key that exists for a few minutes on the new
 device.
+
+### 7.9 Handing keys over under two locks (asked for by the user; built 2027-01-02)
+
+**Why.** In December 2026 two AI laboratories said that unreleased models
+had found weaknesses in some widely used cryptography, and press reports
+pointed at elliptic curves. Nothing has been published and no curve named.
+Separately, a large enough quantum computer has been known since 1994 to
+break every elliptic curve, and the standards bodies are already moving
+off them. Top Drawer used Curve25519 in two places: X25519 to hand a chain
+key to a device, and Ed25519 to sign. Everything else (XChaCha20-Poly1305,
+HKDF-SHA256, Argon2id) is symmetric and is not what either worry is about.
+The user's decision: do not wait to find out; move key handover to
+something that does not rest on the curve alone.
+
+**What was chosen.** X25519 and ML-KEM-768 together. ML-KEM is the NIST
+standard for this (FIPS 203), built on a different kind of mathematics,
+and the laboratories said the post-quantum standards are not affected.
+Both are used, not ML-KEM in place of X25519: ML-KEM is young, and if
+*it* turns out to have a flaw the handover is then no worse than it was.
+To read a handed-over key without the private keys, both have to be
+broken. This is the arrangement the wider world has settled on for the
+same reason.
+
+**The box key has two halves.** A replica's box key is its X25519 key and
+an ML-KEM-768 key (public half 1,184 bytes; the private half is kept as its
+64-byte seed). `Genesis`, `AddReplica` and `SetBoxKey` carry the second
+half as `kem_key`, absent when there is none; a `SetBoxKey` without one
+means the replica has none from then on. Both halves are replaced together
+whenever the box key is (§7.3).
+
+**Sealing both ways.** To a box key with both halves:
+
+```
+ephemeral X25519 public 32 ‖ ML-KEM ciphertext 1088 ‖ nonce 24 ‖ ciphertext
+key = HKDF-SHA256( ikm  = X25519 shared secret ‖ ML-KEM shared secret,
+                   salt = SHA-256(ephemeral public ‖ ML-KEM ciphertext ‖
+                                  recipient's X25519 public ‖ recipient's ML-KEM public),
+                   info = "topdrawer/v1/seal-hybrid" )
+```
+
+then XChaCha20-Poly1305 with the same associated data as before. A private
+key with both halves opens only a box sealed both ways: one sealed to its
+X25519 half alone is refused, so a weaker box cannot be passed off in
+place of a stronger one. Which form an entry takes is decided by the key
+it was sealed to, and the header layout of §6 is unchanged.
+
+The same sealing is used for the three things that were sealed to X25519:
+a chain key in a bundle header, the welcome (to the pairing key and the
+invite's ML-KEM key), and the move file (§7.8).
+
+**The pairing code.** The invite must carry the ML-KEM public key, which
+is 37 times the size of the X25519 one. The choice put to the user was
+between that and a random secret in the code mixed into the welcome's key,
+which keeps the code small but makes it matter who sees it. The user chose
+the key in the code: a key exchange should need nothing kept secret, and
+this one still does not. A photographed code is harmless even with the
+curve broken.
+
+- One ML-KEM key in the invite, not two. It is the ML-KEM half of the
+  device's first box key, and the welcome is sealed to it together with
+  the one-time X25519 pairing key. A pairing ML-KEM key as well would
+  double the code for little: whoever later holds the device's box key
+  holds the device.
+- The code is written in the 44 characters a QR code packs into 5.5 bits
+  each (figures, capitals, `$%*+-./:`; two bytes to three characters), as
+  `TDJOIN:2:…` and `TDMOVE:2:…`. That is within a few per cent of raw
+  bytes and still text that can be copied. The 45th such character, the
+  space, is left out so that a pasted code can be trimmed.
+- The result is a square 125 across where it was 57. It is drawn as wide
+  as the screen allows, and the camera is asked for a sharper picture.
+  **Tried on real phones: not yet.** If it does not scan reliably, the
+  agreed fallback is the same code shown as three smaller squares in turn.
+- An app from before this shows `tdjoin:1:…`, which is still read. An app
+  from before this cannot read `TDJOIN:2:…`, and says it is not a code it
+  knows: the device letting someone in has to be updated first.
+
+**Format level 3.** An op that carries a `kem_key` needs level 3 (§6.1),
+and so does the data of a space in which any device has one. So:
+
+- **A new space** has both halves from its first op.
+- **A space from before** goes on exactly as it was until every member's
+  app is known to speak level 3 (each has sent a file since updating).
+  Nothing is made that an un-updated device could not read. Then each
+  device, on the next file it makes, replaces its box key with one that
+  has both halves.
+- **A chain whose key went out under X25519 alone is left behind.** Each
+  sending chain remembers whether its key has only ever been handed to box
+  keys with both halves. While any member has a box key without its second
+  half, every chain counts as not so (that member, or a welcome sealed for
+  it, may carry the key the weaker way). Once no member is in that
+  position, the next file each device makes starts a new chain. From then
+  on nothing in the space rests on X25519 alone.
+- **A device joining** with the new code is known to speak level 3 from
+  the code itself. Its ML-KEM key goes into `AddReplica` only if every
+  member's app can read it; otherwise the newcomer holds it back and
+  announces it like everyone else, when they can.
+- **A device joining with the older code** is let in as before, and on
+  its account alone a space is not raised to level 3. If the space is at
+  level 3 already, its app will say the welcome was made by a newer Top
+  Drawer and ask to be updated.
+- People and devices says which state a shared space is in: locked in two
+  separate ways, or in one for now.
+
+**What this does not do.**
+
+- **Files already sent stay as they were.** A chain key that went out
+  under X25519 alone, in a file someone else kept a copy of, is as exposed
+  as it ever was, and with it the bundles on that chain. Only changing the
+  passwords in them mends that.
+- **Signatures are still Ed25519 alone.** The user agreed to do key
+  handover first. What a broken Ed25519 would allow is narrower: a bundle
+  is encrypted under a chain key only members hold, so an outsider still
+  cannot make one that opens. A *member* (or a removed member, for files
+  the others still accept) could pass changes off as another member's.
+  And someone who had seen both pairing codes could forge a welcome. The
+  replacement, ML-DSA, adds about 3.3 KB to every signature; signing each
+  op that way would swell every change, so how to do it is its own piece
+  of work.
+- **A device that is never updated, or never sends a file, holds the
+  whole space at one lock.** The app says so but does not force it;
+  removing the device is the way out.
+- **A public key is still never sent in the clear**, as before: in a QR
+  code in the same room, or inside an encrypted file. Nothing now depends
+  on that, but it costs nothing to keep.
+- **The ML-KEM code is the RustCrypto `ml-kem` crate**, in pure Rust like
+  the rest. It follows FIPS 203 and says of itself that it has never been
+  independently audited. That is one more reason for both locks and not
+  one, and one more thing for the review of §7.7.
+- **Backups and the device's own store** never used the curve and are
+  unchanged.
+
+**Checked.** The core's tests make a space from before, a device from
+before, and the mixtures, and follow each to the point where every chain
+has been replaced. `core/tests/upgrade.rs` loads what release 0.1.5 saved
+and the files it made, and carries on from them. The other direction was
+checked by hand when this was built: the code of 0.1.5 opened a sync file
+and a welcome made by this code for a household not yet all updated.
 
 ## 8. Backup and recovery
 

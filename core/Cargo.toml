@@ -11,6 +11,7 @@ ciborium = "0.2.2"
 ed25519-dalek = "3.0.0"
 hkdf = "0.13.0"
 miniz_oxide = "0.9.1"
+ml-kem = "0.3.8"
 serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.11.3"
 x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }

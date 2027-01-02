@@ -1,9 +1,9 @@
 //! One replica's sync state and the bundle exchange (SPEC.md §5).
 
-use crate::crypto::{self, Entropy, Secret};
+use crate::crypto::{self, Entropy, KemSecret, Secret};
 use crate::ids::{Blob, BlobId};
 use crate::{
-    ItemId, LevelVector, Op, OpBody, PersonId, PublicKey, ReplicaId, Signature, SignedOp, SpaceId,
+    ItemId, KemKey, LevelVector, Op, OpBody, PersonId, PublicKey, ReplicaId, Signature, SignedOp, SpaceId,
     Stamp, State, Value,
 };
 use serde::{Deserialize, Serialize};
@@ -17,9 +17,9 @@ const OP_DOMAIN: &str = "topdrawer/v1/op";
 /// take in: a new kind of op, or a new part of the data.
 ///
 /// 1: as first released. 2: attached files.
-pub const LEVEL: u32 = 2;
+pub const LEVEL: u32 = 3;
 const CARD_PREFIX: &str = "tdcard:1:";
-const INVITE_PREFIX: &str = "tdjoin:1:";
+
 
 pub(crate) fn to_cbor<T: Serialize>(value: &T) -> Vec<u8> {
     let mut out = Vec::new();
@@ -73,15 +73,42 @@ pub struct Invite {
     pub pairing_key: PublicKey,
     pub person: String,
     pub device: String,
+    /// The ML-KEM-768 half of its box key (SPEC.md §7.9). The welcome is
+    /// sealed to this together with the pairing key. Absent from a device
+    /// whose app came before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kem_key: Option<KemKey>,
 }
 
 impl Invite {
     pub fn to_text(&self) -> String {
-        format!("{INVITE_PREFIX}{}", crypto::b64_encode(&to_cbor(self)))
+        self.to_text_as("join")
     }
 
     pub fn from_text(text: &str) -> Option<Invite> {
-        from_cbor(&crypto::b64_decode(text.trim().strip_prefix(INVITE_PREFIX)?)?)
+        Invite::from_text_as("join", text)
+    }
+
+    /// The code to show, starting with `word` so that a code for one
+    /// purpose is not taken for another. With an ML-KEM key in it the code
+    /// is long, and is written in the characters a QR code packs tightly:
+    /// `TDJOIN:2:…`. Without one it is as it always was: `tdjoin:1:…`.
+    pub fn to_text_as(&self, word: &str) -> String {
+        match self.kem_key {
+            Some(_) => format!("TD{}:2:{}", word.to_ascii_uppercase(), crypto::b44_encode(&to_cbor(self))),
+            None => format!("td{word}:1:{}", crypto::b64_encode(&to_cbor(self))),
+        }
+    }
+
+    pub fn from_text_as(word: &str, text: &str) -> Option<Invite> {
+        let text = text.trim();
+        if let Some(rest) = text.strip_prefix(&format!("TD{}:2:", word.to_ascii_uppercase())) {
+            let invite: Invite = from_cbor(&crypto::b44_decode(rest)?)?;
+            return invite.kem_key.is_some().then_some(invite);
+        }
+        let invite: Invite = from_cbor(&crypto::b64_decode(text.strip_prefix(&format!("td{word}:1:"))?)?)?;
+        // The older form never carries the longer key.
+        invite.kem_key.is_none().then_some(invite)
     }
 }
 
@@ -93,6 +120,10 @@ pub struct Joining {
     pub(crate) sign: Secret,
     pub(crate) boxk: Secret,
     pub(crate) pairing: Secret,
+    /// The ML-KEM half of the box key. Absent only from a join begun by an
+    /// app from before it.
+    #[serde(default)]
+    pub(crate) kem: Option<KemSecret>,
 }
 
 impl Joining {
@@ -100,6 +131,7 @@ impl Joining {
         let sign = Secret(entropy.bytes());
         let boxk = Secret(entropy.bytes());
         let pairing = Secret(entropy.bytes());
+        let kem = KemSecret::new(entropy);
         let invite = Invite {
             replica: ReplicaId(entropy.bytes()),
             sign_key: PublicKey(crypto::sign_public(&sign)),
@@ -107,8 +139,9 @@ impl Joining {
             pairing_key: PublicKey(crypto::box_public(&pairing)),
             person: person.into(),
             device: device.into(),
+            kem_key: Some(KemKey(crypto::kem_public(&kem))),
         };
-        Joining { invite, sign, boxk, pairing }
+        Joining { invite, sign, boxk, pairing, kem: Some(kem) }
     }
 
     pub fn invite(&self) -> &Invite {
@@ -209,6 +242,11 @@ pub(crate) struct Chain {
     pub(crate) counter: u32,
     pub(crate) key: Secret,
     pub(crate) started: u64,
+    /// On a sending chain: its key has only ever been handed to box keys
+    /// with an ML-KEM half (SPEC.md §7.9). A chain from before this says
+    /// no. Means nothing on a receiving chain.
+    #[serde(default)]
+    pub(crate) pq: bool,
 }
 
 /// A box key this replica has replaced but may still be sent keys under.
@@ -217,6 +255,8 @@ pub(crate) struct OldBox {
     /// The seq of the op that announced its replacement.
     pub(crate) replaced_at: u64,
     pub(crate) key: Secret,
+    #[serde(default)]
+    pub(crate) kem: Option<KemSecret>,
 }
 
 #[derive(Clone, Debug)]
@@ -226,6 +266,8 @@ pub struct Replica {
     pub(crate) sign: Secret,
     pub(crate) sign_key: PublicKey,
     pub(crate) boxk: Secret,
+    /// The ML-KEM half of the box key, once this replica has one.
+    pub(crate) kem: Option<KemSecret>,
     /// Kept until every member is known to have seen the replacement.
     pub(crate) old_box: Vec<OldBox>,
     /// Per author, how many ops have been folded into the state and dropped.
@@ -264,6 +306,8 @@ struct Saved {
     me: ReplicaId,
     sign: Secret,
     boxk: Secret,
+    #[serde(default)]
+    kem: Option<KemSecret>,
     old_box: Vec<OldBox>,
     base: BTreeMap<ReplicaId, Mark>,
     state: State,
@@ -409,13 +453,14 @@ enum Ingest {
 }
 
 impl Replica {
-    pub(crate) fn blank(space: SpaceId, me: ReplicaId, sign: Secret, boxk: Secret) -> Self {
+    pub(crate) fn blank(space: SpaceId, me: ReplicaId, sign: Secret, boxk: Secret, kem: Option<KemSecret>) -> Self {
         Replica {
             space,
             me,
             sign_key: PublicKey(crypto::sign_public(&sign)),
             sign,
             boxk,
+            kem,
             old_box: Vec::new(),
             base: BTreeMap::new(),
             log: BTreeMap::new(),
@@ -443,7 +488,9 @@ impl Replica {
         let sign_key = PublicKey(crypto::sign_public(&sign));
         let box_key = PublicKey(crypto::box_public(&boxk));
         let nonce: [u8; 16] = entropy.bytes();
-        let mut r = Replica::blank(space_id(&sign_key, &nonce), ReplicaId(entropy.bytes()), sign, boxk);
+        let kem = KemSecret::new(entropy);
+        let kem_key = Some(KemKey(crypto::kem_public(&kem)));
+        let mut r = Replica::blank(space_id(&sign_key, &nonce), ReplicaId(entropy.bytes()), sign, boxk, Some(kem));
         r.author(
             OpBody::Genesis {
                 sign_key,
@@ -452,6 +499,7 @@ impl Replica {
                 person: PersonId(entropy.bytes()),
                 name: person.into(),
                 device: device.into(),
+                kem_key,
             },
             now,
         );
@@ -482,6 +530,17 @@ impl Replica {
             Some(held) if held.removed.is_some() => return Err(ReceiveError::Removed(invite.replica)),
             Some(_) => {}
             None => {
+                // A device with the longer key is the moment for this one
+                // to gain its own, if every member's app can read it. One
+                // without is running an older app, and is not given a
+                // space it could not read on that account.
+                if self.kem.is_none() && invite.kem_key.is_some() && self.hybrid_ok() {
+                    self.rotate_box_key(now, entropy);
+                }
+                // Its longer key goes in only if every member's app can
+                // read an op that carries one; otherwise the newcomer
+                // announces it itself once they can (SPEC.md §7.9).
+                let kem_key = invite.kem_key.filter(|_| self.hybrid_ok());
                 self.author(
                     OpBody::AddReplica {
                         replica: invite.replica,
@@ -490,9 +549,16 @@ impl Replica {
                         person: person.unwrap_or_else(|| PersonId(entropy.bytes())),
                         name: invite.person.clone(),
                         device: invite.device.clone(),
+                        kem_key,
                     },
                     now,
                 );
+                if invite.kem_key.is_some() {
+                    // Only an app that speaks this level shows such a code.
+                    let spoken = self.speaks.entry(invite.replica).or_insert(0);
+                    *spoken = (*spoken).max(3);
+                }
+                self.note_weak_peers();
             }
         }
         Ok(self.welcome(invite, now, entropy))
@@ -525,13 +591,48 @@ impl Replica {
 
     /// Replace this replica's box key. The old one is kept until every
     /// member is known to have seen the change.
+    ///
+    /// The new key has an ML-KEM half if the old one had, or if every
+    /// member's app can now read an op that carries one (SPEC.md §7.9).
     pub fn rotate_box_key(&mut self, now: u64, entropy: &mut impl Entropy) {
         let fresh = Secret(entropy.bytes());
         let box_key = PublicKey(crypto::box_public(&fresh));
+        let fresh_kem = (self.kem.is_some() || self.hybrid_ok()).then(|| KemSecret::new(entropy));
+        let kem_key = fresh_kem.as_ref().map(|k| KemKey(crypto::kem_public(k)));
         let old = std::mem::replace(&mut self.boxk, fresh);
-        let replaced_at = self.author(OpBody::SetBoxKey { box_key }, now).seq;
-        self.old_box.push(OldBox { replaced_at, key: old });
+        let old_kem = std::mem::replace(&mut self.kem, fresh_kem);
+        let replaced_at = self.author(OpBody::SetBoxKey { box_key, kem_key }, now).seq;
+        self.old_box.push(OldBox { replaced_at, key: old, kem: old_kem });
         self.forget_old_box_keys();
+    }
+
+    /// Whether an op carrying an ML-KEM key can be read by every member:
+    /// either the space already holds one, or no member's app is older
+    /// than this level.
+    pub(crate) fn hybrid_ok(&self) -> bool {
+        self.state.level() >= 3 || self.peers().into_iter().all(|r| self.speaks(r) >= 3)
+    }
+
+    /// The members whose box key has no ML-KEM half yet.
+    pub fn weak_peers(&self) -> Vec<ReplicaId> {
+        self.peers().into_iter().filter(|r| self.box_of(*r).is_some_and(|(_, kem)| kem.is_none())).collect()
+    }
+
+    /// Whether this replica's own box key has its ML-KEM half.
+    pub fn has_kem(&self) -> bool {
+        self.kem.is_some()
+    }
+
+    /// While any member's box key has no ML-KEM half, every chain key is
+    /// liable to be handed over under X25519 alone: by this replica, or by
+    /// whoever welcomes a newcomer. The sending chain is marked, to be
+    /// replaced once nobody is in that position.
+    pub(crate) fn note_weak_peers(&mut self) {
+        if !self.weak_peers().is_empty() {
+            if let Some(chain) = &mut self.sending {
+                chain.pq = false;
+            }
+        }
     }
 
     /// Drop replaced box keys nobody can still be sealing to.
@@ -589,6 +690,11 @@ impl Replica {
     }
 
     /// Signing and box public keys of anyone ever admitted.
+    /// Where to seal a key for a replica: both halves of its box key.
+    pub(crate) fn box_of(&self, r: ReplicaId) -> Option<(PublicKey, Option<KemKey>)> {
+        self.state.replicas.get(&r).map(|info| (info.box_key, info.kem_key))
+    }
+
     pub(crate) fn keys(&self, r: ReplicaId) -> Option<(PublicKey, PublicKey)> {
         self.state.replicas.get(&r).map(|info| (info.sign_key, info.box_key))
     }
@@ -976,6 +1082,7 @@ impl Replica {
             next.after_membership_change();
         }
         next.forget_old_box_keys();
+        next.note_weak_peers();
 
         receipt.waiting = next.pending.len() as u64;
         // Judged against the newest report from the sender, so an old bundle
@@ -1135,14 +1242,29 @@ impl Replica {
 
     /// The level of the format another member's app speaks, as far as is
     /// known: what it last said, or 1 if nothing has been heard from it or
-    /// its app came before levels.
+    /// its app came before levels. A device with an ML-KEM key speaks at
+    /// least the level that brought them.
     pub fn speaks(&self, r: ReplicaId) -> u32 {
-        self.speaks.get(&r).copied().unwrap_or(1)
+        let said = self.speaks.get(&r).copied().unwrap_or(1);
+        if self.box_of(r).is_some_and(|(_, kem)| kem.is_some()) { said.max(3) } else { said }
     }
 
     /// The members whose apps are not known to speak this app's level.
     pub fn older_peers(&self) -> Vec<ReplicaId> {
-        self.peers().into_iter().filter(|r| self.speaks(*r) < LEVEL).collect()
+        self.peers_below(LEVEL)
+    }
+
+    /// The members whose apps are not known to speak `level`.
+    pub fn peers_below(&self, level: u32) -> Vec<ReplicaId> {
+        self.peers().into_iter().filter(|r| self.speaks(*r) < level).collect()
+    }
+
+    /// Whether every key that passes between the members of this space is
+    /// sealed both ways (SPEC.md §7.9): every device's box key has its
+    /// ML-KEM half, this one's included. `None` where there is nobody to
+    /// pass a key to.
+    pub fn sealed_both_ways(&self) -> Option<bool> {
+        (!self.peers().is_empty()).then(|| self.has_kem() && self.weak_peers().is_empty())
     }
 
     pub fn status(&self) -> Vec<PeerStatus> {
@@ -1184,6 +1306,7 @@ impl Replica {
             me: self.me,
             sign: self.sign.clone(),
             boxk: self.boxk.clone(),
+            kem: self.kem.clone(),
             old_box: self.old_box.clone(),
             base: self.base.clone(),
             state: self.state.clone(),
@@ -1208,7 +1331,7 @@ impl Replica {
         if saved.version != 3 {
             return None;
         }
-        let mut r = Replica::blank(saved.space, saved.me, saved.sign, saved.boxk);
+        let mut r = Replica::blank(saved.space, saved.me, saved.sign, saved.boxk, saved.kem);
         r.old_box = saved.old_box;
         r.base = saved.base;
         r.state = saved.state;

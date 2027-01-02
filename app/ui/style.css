@@ -381,6 +381,7 @@ body.wide .lists > h2.letter { top: -18px; }
 
 .qr { align-self: center; width: min(100%, 300px); padding: 10px; border-radius: 28px; background: #fff; }
 .qr svg { width: 100%; height: auto; }
+.qr.fine { width: min(100%, 460px); padding: 6px; border-radius: 14px; }
 .qr path { fill: #000; }
 
 input[type="radio"] { width: 22px; height: 22px; margin: 0 6px 0 8px; flex: none; accent-color: var(--accent); }

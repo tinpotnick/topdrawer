@@ -255,4 +255,48 @@ mod tests {
         assert_eq!(read_qr(side, side, &vec![255u8; side * side]), None);
         assert_eq!(read_qr(side, side + 1, &luma), None);
     }
+
+    /// A joining code holds an ML-KEM key and is about 125 squares across.
+    /// It has to be read from what a phone camera gives: here three dots
+    /// of picture to each square, which is a code filling under half the
+    /// width of an ordinary camera picture.
+    #[test]
+    fn a_joining_code_is_read_at_the_size_a_camera_gives() {
+        use topdrawer_core::{Entropy, Invite, Joining};
+        struct Rng(u64);
+        impl Entropy for Rng {
+            fn fill(&mut self, buf: &mut [u8]) {
+                for b in buf {
+                    self.0 ^= self.0 << 13;
+                    self.0 ^= self.0 >> 7;
+                    self.0 ^= self.0 << 17;
+                    *b = (self.0 >> 24) as u8;
+                }
+            }
+        }
+        let joining = Joining::new("Bobbette", "Samsung Galaxy S24", &mut Rng(0x5eed_1234_5678_9abc));
+        let text = joining.invite().to_text();
+        let rows = crate::people::qr(&text);
+        let rows: Vec<&str> = rows.as_array().unwrap().iter().map(|r| r.as_str().unwrap()).collect();
+        let n = rows.len();
+        assert!((117..=133).contains(&n), "{n} squares across");
+        for scale in [3, 4] {
+            let quiet = 4 * scale;
+            let side = n * scale + 2 * quiet;
+            let mut luma = vec![235u8; side * side];
+            for (y, row) in rows.iter().enumerate() {
+                for (x, c) in row.bytes().enumerate() {
+                    if c == b'1' {
+                        for dy in 0..scale {
+                            for dx in 0..scale {
+                                luma[(quiet + y * scale + dy) * side + quiet + x * scale + dx] = 30;
+                            }
+                        }
+                    }
+                }
+            }
+            let read = read_qr(side, side, &luma).unwrap_or_else(|| panic!("not read at {scale} to a square"));
+            assert_eq!(Invite::from_text(&read).as_ref(), Some(joining.invite()));
+        }
+    }
 }

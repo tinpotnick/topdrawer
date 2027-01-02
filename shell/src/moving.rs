@@ -17,9 +17,10 @@ use topdrawer_core::vault::Key;
 use topdrawer_core::wire;
 use topdrawer_core::{Blob, BlobId, Card, Entropy, Invite, Joining, Replica, SpaceId};
 
-const SHOWN_BY_NEW: &str = "tdmove:1:";
+/// The word the new device's code starts with (`TDMOVE:2:…`): an invite,
+/// under another name so that it is not taken for a code to join a space.
+const SHOWN_BY_NEW: &str = "move";
 const SHOWN_BY_OLD: &str = "tdfrom:1:";
-const JOIN: &str = "tdjoin:1:";
 
 /// What the file holds, once opened.
 #[derive(Serialize, Deserialize)]
@@ -81,7 +82,7 @@ fn start(args: &Json, open: &mut Open, store: &Store, entropy: &mut impl Entropy
 
 pub(crate) fn view(open: &Open) -> Json {
     let Some(pending) = &open.profile.moving else { return Json::Null };
-    let code = pending.joining.invite().to_text().replacen(JOIN, SHOWN_BY_NEW, 1);
+    let code = pending.joining.invite().to_text_as(SHOWN_BY_NEW);
     json!({ "qr": qr(&code), "code": code, "scanned": pending.check.is_some() })
 }
 
@@ -89,7 +90,7 @@ pub(crate) fn view(open: &Open) -> Json {
 fn check(args: &Json, open: &mut Open, store: &Store, entropy: &mut impl Entropy) -> Res<Json> {
     let code = text(args, "code")?;
     let sum = code.trim().strip_prefix(SHOWN_BY_OLD).and_then(b64_decode).filter(|s| s.len() == 32).ok_or_else(|| {
-        if code.trim().starts_with(SHOWN_BY_NEW) {
+        if Invite::from_text_as(SHOWN_BY_NEW, &code).is_some() {
             "That is the code this device shows. Scan the one the old device shows after it has scanned this one."
         } else {
             "That is not the code the old device shows. On the old device, choose “Move to a new device” and scan this device’s code first."
@@ -186,8 +187,8 @@ pub(crate) fn take(file: &[u8], now: u64, open: &mut Open, store: &Store, entrop
 fn invite(args: &Json) -> Res<Invite> {
     let code = text(args, "code")?;
     let code = code.trim();
-    code.strip_prefix(SHOWN_BY_NEW).and_then(|rest| Invite::from_text(&format!("{JOIN}{rest}"))).ok_or_else(|| {
-        if code.starts_with(JOIN) {
+    Invite::from_text_as(SHOWN_BY_NEW, code).ok_or_else(|| {
+        if Invite::from_text(code).is_some() {
             "That code is for joining one space. On the new device, choose “Move to a new device” and scan the code it shows then.".to_string()
         } else {
             "That is not the code a new device shows. On the new device, choose “Move to a new device”.".to_string()

@@ -5,7 +5,7 @@
 //! applying an op twice changes nothing.
 
 use crate::ids::Blob;
-use crate::{BlobId, ItemId, LevelVector, Op, OpBody, PersonId, PublicKey, ReplicaId, SpaceId, Stamp, Value};
+use crate::{BlobId, ItemId, KemKey, LevelVector, Op, OpBody, PersonId, PublicKey, ReplicaId, SpaceId, Stamp, Value};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +16,9 @@ pub struct State {
     member_ops: BTreeMap<Stamp, MemberOp>,
     /// Each replica's newest replacement box key, by its own seq.
     box_keys: BTreeMap<ReplicaId, (u64, PublicKey)>,
+    /// The ML-KEM half that went with that replacement, where it had one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    kem_keys: BTreeMap<ReplicaId, KemKey>,
     renames: BTreeMap<PersonId, BTreeMap<Stamp, String>>,
     /// Backups of other spaces held here for safe keeping: the newest from
     /// each device that put one in (SPEC.md §8.3).
@@ -51,6 +54,9 @@ pub struct ReplicaInfo {
     pub device: String,
     pub sign_key: PublicKey,
     pub box_key: PublicKey,
+    /// The ML-KEM-768 half of the box key, if the device has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kem_key: Option<KemKey>,
     pub removed: Option<Removal>,
 }
 
@@ -158,29 +164,34 @@ impl State {
                 let it = self.items.entry(*item).or_default();
                 it.files.entry(*hash).or_default().dels.insert(stamp, adds.clone());
             }
-            OpBody::Genesis { sign_key, box_key, person, name, device, .. } => {
+            OpBody::Genesis { sign_key, box_key, person, name, device, kem_key, .. } => {
                 self.member(op, Change::Admit {
                     founder: true,
                     replica: op.replica,
-                    info: ReplicaInfo { person: *person, device: device.clone(), sign_key: *sign_key, box_key: *box_key, removed: None },
+                    info: ReplicaInfo { person: *person, device: device.clone(), sign_key: *sign_key, box_key: *box_key, kem_key: *kem_key, removed: None },
                     name: name.clone(),
                 });
             }
-            OpBody::AddReplica { replica, sign_key, box_key, person, name, device } => {
+            OpBody::AddReplica { replica, sign_key, box_key, person, name, device, kem_key } => {
                 self.member(op, Change::Admit {
                     founder: false,
                     replica: *replica,
-                    info: ReplicaInfo { person: *person, device: device.clone(), sign_key: *sign_key, box_key: *box_key, removed: None },
+                    info: ReplicaInfo { person: *person, device: device.clone(), sign_key: *sign_key, box_key: *box_key, kem_key: *kem_key, removed: None },
                     name: name.clone(),
                 });
             }
             OpBody::DelReplica { replica, upto } => {
                 self.member(op, Change::Remove { replica: *replica, upto: *upto });
             }
-            OpBody::SetBoxKey { box_key } => {
+            OpBody::SetBoxKey { box_key, kem_key } => {
                 let newest = self.box_keys.get(&op.replica).map_or(true, |&(seq, _)| op.seq > seq);
                 if newest {
                     self.box_keys.insert(op.replica, (op.seq, *box_key));
+                    // The newest op decides both halves.
+                    match kem_key {
+                        Some(key) => self.kem_keys.insert(op.replica, *key),
+                        None => self.kem_keys.remove(&op.replica),
+                    };
                     self.resolve();
                 }
             }
@@ -315,6 +326,7 @@ impl State {
         for (r, (_, key)) in &self.box_keys {
             if let Some(info) = replicas.get_mut(r) {
                 info.box_key = *key;
+                info.kem_key = self.kem_keys.get(r).copied();
             }
         }
         for (p, names) in &self.renames {
@@ -404,6 +416,7 @@ impl State {
         });
         self.member_ops.retain(|_, op| op.author != r);
         self.box_keys.remove(&r);
+        self.kem_keys.remove(&r);
         for names in self.renames.values_mut() {
             names.retain(|s, _| s.replica != r);
         }
@@ -479,7 +492,17 @@ impl State {
     /// The lowest level of the format an app must speak to hold all of
     /// this (SPEC.md §6.1).
     pub(crate) fn level(&self) -> u32 {
-        if self.items.values().any(|it| !it.files.is_empty()) { 2 } else { 1 }
+        let kem = |info: &ReplicaInfo| info.kem_key.is_some();
+        if self.replicas.values().any(kem)
+            || !self.kem_keys.is_empty()
+            || self.member_ops.values().any(|op| matches!(&op.change, Change::Admit { info, .. } if kem(info)))
+        {
+            3
+        } else if self.items.values().any(|it| !it.files.is_empty()) {
+            2
+        } else {
+            1
+        }
     }
 
     /// The files attached to items that are not deleted.

@@ -11,6 +11,8 @@
 //! nonce       24
 //! key count   2                                         (big-endian)
 //! keys        per entry: recipient 16, length 2, sealed chain key
+//!             (to X25519 alone, or to X25519 and ML-KEM-768 together:
+//!             §7.9; the recipient's key says which)
 //! body        XChaCha20-Poly1305 over: signature 64, DEFLATE(CBOR(Bundle))
 //! ```
 //!
@@ -25,11 +27,12 @@
 //! space hint  8
 //! sender      16  the member who admitted the device
 //! recipient   16  the joining device
-//! body        sealed to the one-time pairing key, with the header bound in:
+//! body        sealed to the one-time pairing key (and the ML-KEM key in
+//!             the invite, when it has one), with the header bound in:
 //!             signature 64, DEFLATE(CBOR(Welcome))
 //! ```
 
-use crate::crypto::{self, Entropy, Secret};
+use crate::crypto::{self, BoxPublic, BoxSecret, Entropy, Secret};
 use crate::replica::{from_cbor, to_cbor, Chain};
 use crate::ids::Blob;
 use crate::{BlobId, Bundle, Card, Invite, Joining, Op, OpBody, ReceiveError, Receipt, Replica, ReplicaId, SpaceId};
@@ -91,9 +94,22 @@ pub fn seal_move(invite: &Invite, contents: &[u8], entropy: &mut impl Entropy) -
     out.extend_from_slice(&invite.replica.0);
     let plain = miniz_oxide::deflate::compress_to_vec(contents, 6);
     // An invite with a degenerate pairing key gets a file nobody can open.
-    let sealed = crypto::seal(&invite.pairing_key.0, &out, &plain, entropy).unwrap_or_default();
+    let sealed = crypto::seal(invite.pairing_box(), &out, &plain, entropy).unwrap_or_default();
     out.extend_from_slice(&sealed);
     out
+}
+
+impl Invite {
+    /// Where a welcome or a move file for this device is sealed to.
+    fn pairing_box(&self) -> BoxPublic<'_> {
+        BoxPublic { x: &self.pairing_key.0, kem: self.kem_key.as_ref().map(|k| &k.0) }
+    }
+}
+
+impl Joining {
+    fn pairing_secret(&self) -> BoxSecret<'_> {
+        BoxSecret { x: &self.pairing, kem: self.kem.as_ref() }
+    }
 }
 
 /// What the old device shows once it has made the file, for the new one to
@@ -119,7 +135,7 @@ impl Joining {
         if header[5..21] != self.invite.replica.0 {
             return Err(NotThisWelcome);
         }
-        let plain = crypto::unseal(&self.pairing, header, sealed).map_err(|_| Forged)?;
+        let plain = crypto::unseal(self.pairing_secret(), header, sealed).map_err(|_| Forged)?;
         miniz_oxide::inflate::decompress_to_vec_with_limit(&plain, MAX_MOVE).map_err(|_| Forged)
     }
 }
@@ -276,12 +292,19 @@ impl Replica {
         let worn = self.sending.as_ref().is_some_and(|c| {
             c.counter >= REKEY_BUNDLES || now.saturating_sub(c.started) >= REKEY_MS
         });
-        if worn {
+        // Once every member's app can read it, this replica's box key
+        // gains its ML-KEM half (SPEC.md §7.9).
+        let gain = self.kem.is_none() && self.hybrid_ok();
+        if worn || gain {
             // The periodic change replaces the box key too, so a key sealed
             // to the old one stops being recoverable from this device.
             self.rotate_box_key(now, entropy);
         }
-        if worn || self.rekey_due || self.sending.is_none() {
+        // A chain whose key went out under X25519 alone is left behind as
+        // soon as every member can be sent the next one sealed both ways.
+        let strong = self.weak_peers().is_empty();
+        let weak_chain = strong && !self.peers().is_empty() && self.sending.as_ref().is_some_and(|c| !c.pq);
+        if worn || weak_chain || self.rekey_due || self.sending.is_none() {
             self.rekey(now, entropy);
         }
         let chain = self.sending.clone().expect("set above");
@@ -303,10 +326,11 @@ impl Replica {
             if self.chain_seen.get(&peer) == Some(&chain.generation) {
                 continue;
             }
-            let Some((_, box_key)) = self.keys(peer) else { continue };
+            let Some((box_key, kem_key)) = self.box_of(peer) else { continue };
+            let to = BoxPublic { x: &box_key.0, kem: kem_key.as_ref().map(|k| &k.0) };
             let context = seal_context(&self.space, me, peer, chain.generation, chain.counter);
             // A member with a degenerate key simply gets no entry.
-            if let Ok(sealed) = crypto::seal(&box_key.0, &context, &chain.key.0, entropy) {
+            if let Ok(sealed) = crypto::seal(to, &context, &chain.key.0, entropy) {
                 keys.push((peer, sealed));
             }
         }
@@ -353,6 +377,7 @@ impl Replica {
             counter: chain.counter + 1,
             key: crypto::next_chain(&chain.key),
             started: chain.started,
+            pq: chain.pq && strong,
         });
         out
     }
@@ -361,7 +386,8 @@ impl Replica {
     /// bundle hands the new key to every member.
     pub fn rekey(&mut self, now: u64, entropy: &mut impl Entropy) {
         let generation = self.sending.as_ref().map_or(1, |c| c.generation + 1);
-        self.sending = Some(Chain { generation, counter: 0, key: Secret(entropy.bytes()), started: now });
+        let pq = self.weak_peers().is_empty();
+        self.sending = Some(Chain { generation, counter: 0, key: Secret(entropy.bytes()), started: now, pq });
         self.rekey_due = false;
     }
 
@@ -418,8 +444,8 @@ impl Replica {
                 let sealed = h.keys.iter().find(|(to, _)| *to == me).ok_or(NoKey(h.sender))?.1;
                 let context = seal_context(&self.space, h.sender, me, h.generation, h.counter);
                 // It may have been sealed before the sender saw our newest box key.
-                let opened = std::iter::once(&self.boxk)
-                    .chain(self.old_box.iter().rev().map(|old| &old.key))
+                let opened = std::iter::once(BoxSecret { x: &self.boxk, kem: self.kem.as_ref() })
+                    .chain(self.old_box.iter().rev().map(|old| BoxSecret { x: &old.key, kem: old.kem.as_ref() }))
                     .find_map(|k| crypto::unseal(k, &context, sealed).ok())
                     .ok_or(Forged)?;
                 (h.counter, Secret(opened.try_into().map_err(|_| Forged)?))
@@ -457,7 +483,7 @@ impl Replica {
         // Only now, with everything verified and merged, move along the chain.
         self.receiving.insert(
             h.sender,
-            Chain { generation: h.generation, counter: h.counter + 1, key: crypto::next_chain(&key), started },
+            Chain { generation: h.generation, counter: h.counter + 1, key: crypto::next_chain(&key), started, pq: false },
         );
         // Attached files: kept only if something here refers to them and
         // the bytes are what the hash says. What the sender lacks is noted,
@@ -490,6 +516,12 @@ impl Replica {
         if self.sending.is_none() || self.rekey_due {
             self.rekey(now, entropy);
         }
+        if invite.kem_key.is_none() {
+            // This welcome carries the chain keys under X25519 alone.
+            if let Some(chain) = &mut self.sending {
+                chain.pq = false;
+            }
+        }
         let mut chains = self.receiving.clone();
         chains.insert(self.me, self.sending.clone().expect("set above"));
         let header = welcome_header(&self.space, self.me, invite.replica);
@@ -505,7 +537,7 @@ impl Replica {
         plain.extend_from_slice(&miniz_oxide::deflate::compress_to_vec(&body, 6));
         let mut out = header;
         // An invite with a degenerate pairing key gets a welcome nobody can open.
-        let sealed = crypto::seal(&invite.pairing_key.0, &out, &plain, entropy).unwrap_or_default();
+        let sealed = crypto::seal(invite.pairing_box(), &out, &plain, entropy).unwrap_or_default();
         out.extend_from_slice(&sealed);
         out
     }
@@ -531,7 +563,7 @@ impl Joining {
         if header[13..29] != member.replica.0 || header[29..45] != self.invite.replica.0 {
             return Err(NotThisWelcome);
         }
-        let plain = crypto::unseal(&self.pairing, header, sealed).map_err(|_| Forged)?;
+        let plain = crypto::unseal(self.pairing_secret(), header, sealed).map_err(|_| Forged)?;
         if plain.len() < 64 {
             return Err(Forged);
         }
@@ -545,7 +577,7 @@ impl Joining {
         }
 
         let me = self.invite.replica;
-        let mut r = Replica::blank(member.space, me, self.sign.clone(), self.boxk.clone());
+        let mut r = Replica::blank(member.space, me, self.sign.clone(), self.boxk.clone(), self.kem.clone());
         let receipt = r.merge(&bundle, true)?;
         // The history must be whole, must show the scanned member as a
         // member under the scanned key, and must show this device admitted.
@@ -557,6 +589,14 @@ impl Joining {
         }
         if !r.is_member() || r.keys(me) != Some((self.invite.sign_key, self.invite.box_key)) {
             return Err(NotAMember);
+        }
+        // The member leaves the longer key out while some member's app is
+        // too old to read it. Then this device has, for now, only the key
+        // the others know of, and announces the longer one later.
+        match r.box_of(me) {
+            Some((_, None)) => r.kem = None,
+            Some((_, kem)) if kem == self.invite.kem_key => {}
+            _ => return Err(NotAMember),
         }
         let peers = r.peers();
         r.receiving = chains.into_iter().filter(|(id, _)| peers.contains(id)).collect();
@@ -628,5 +668,274 @@ mod tests {
         // The genuine next bundle from Bob still opens.
         let real = bob.seal(None, 5, &mut e);
         tab.open(&real).unwrap();
+    }
+
+    // ---- key handover both ways (SPEC.md §7.9) ---------------------------
+
+    /// A founder as an app from before ML-KEM left it: X25519 only.
+    fn old_founder(e: &mut Rng) -> Replica {
+        let sign = Secret(e.bytes());
+        let boxk = Secret(e.bytes());
+        let sign_key = crate::PublicKey(crypto::sign_public(&sign));
+        let nonce: [u8; 16] = e.bytes();
+        let space = SpaceId(crypto::sha256(&[b"topdrawer/v1/space\0", &sign_key.0, &nonce])[..16].try_into().unwrap());
+        let mut r = Replica::blank(space, ReplicaId(e.bytes()), sign, boxk.clone(), None);
+        r.author(
+            OpBody::Genesis {
+                sign_key,
+                box_key: crate::PublicKey(crypto::box_public(&boxk)),
+                nonce,
+                person: crate::PersonId(e.bytes()),
+                name: "Bob".into(),
+                device: "phone".into(),
+                kem_key: None,
+            },
+            1,
+        );
+        r
+    }
+
+    /// A joining device as an older app makes it: no ML-KEM key, and the
+    /// older form of code.
+    fn old_joining(person: &str, device: &str, e: &mut Rng) -> Joining {
+        let mut j = Joining::new(person, device, e);
+        j.kem = None;
+        j.invite.kem_key = None;
+        assert!(j.invite().to_text().starts_with("tdjoin:1:"));
+        j
+    }
+
+    /// Whether the chain key a bundle hands to `to` went under both.
+    fn entry_len(file: &[u8], to: ReplicaId) -> Option<usize> {
+        parse(file).unwrap().keys.iter().find(|(r, _)| *r == to).map(|(_, sealed)| sealed.len())
+    }
+    const X_ONLY: usize = 32 + 24 + 32 + 16;
+    const BOTH: usize = X_ONLY + 1088;
+
+    #[test]
+    fn a_new_space_hands_every_key_over_both_ways() {
+        let mut e = Rng(0x0dd_ba11_5eed_0001);
+        let mut bob = Replica::found("Bob", "phone", 1, &mut e);
+        assert!(bob.has_kem());
+        let joining = Joining::new("Bobbette", "phone", &mut e);
+        let code = joining.invite().to_text();
+        assert!(code.starts_with("TDJOIN:2:"));
+        assert_eq!(Invite::from_text(&code).as_ref(), Some(joining.invite()));
+        // The code for joining is not taken as the code for moving, nor
+        // the other way.
+        assert!(Invite::from_text_as("move", &code).is_none());
+        assert!(Invite::from_text(&joining.invite().to_text_as("move")).is_none());
+
+        let welcome = bob.admit(joining.invite(), None, 2, &mut e).unwrap();
+        // The welcome is sealed to both keys: the pairing key alone does
+        // not open it.
+        let mut weak = joining.clone();
+        weak.kem = None;
+        assert_eq!(weak.accept(&bob.card(), &welcome).err(), Some(ReceiveError::Forged));
+        let mut bet = joining.accept(&bob.card(), &welcome).unwrap();
+        assert!(bet.has_kem() && bet.weak_peers().is_empty() && bob.weak_peers().is_empty());
+
+        let file = bet.seal(None, 3, &mut e);
+        assert_eq!(entry_len(&file, bob.id()), Some(BOTH));
+        bob.open(&file).unwrap();
+        let file = bob.seal(None, 4, &mut e);
+        bet.open(&file).unwrap();
+        assert!(bob.sending.as_ref().unwrap().pq && bet.sending.as_ref().unwrap().pq);
+
+        // The periodic change of box key keeps its ML-KEM half, and a key
+        // sealed to the one before still opens until the change is known.
+        let before = bob.state.replicas[&bob.id()].kem_key;
+        bob.rotate_box_key(5, &mut e);
+        assert!(bob.has_kem());
+        assert_ne!(bob.state.replicas[&bob.id()].kem_key, before);
+        bet.rekey(6, &mut e);
+        let file = bet.seal(None, 6, &mut e);
+        assert_eq!(entry_len(&file, bob.id()), Some(BOTH));
+        bob.open(&file).unwrap();
+    }
+
+    #[test]
+    fn a_space_from_before_gains_the_second_key_once_every_app_can_read_it() {
+        let mut e = Rng(0x0dd_ba11_5eed_0002);
+        let mut bob = old_founder(&mut e);
+        let joining = old_joining("Bobbette", "phone", &mut e);
+        let welcome = bob.admit(joining.invite(), None, 2, &mut e).unwrap();
+        let mut bet = joining.accept(&bob.card(), &welcome).unwrap();
+        assert!(!bob.has_kem() && !bet.has_kem());
+
+        // Bob's app is updated; Bobbette's has not been heard from, so for
+        // all Bob knows it is an old one. Nothing it could not read is
+        // made, and the key goes over as before.
+        assert_eq!(bob.older_peers(), vec![bet.id()]);
+        // Nor is it known to take attached files (level 2), which is what
+        // the person is warned of before attaching one.
+        assert_eq!(bob.peers_below(2), vec![bet.id()]);
+        bob.set_field(ItemId([1; 16]), "title", Value::Text("Car".into()), 3);
+        let file = bob.seal(None, 3, &mut e);
+        assert!(!bob.has_kem());
+        assert_eq!(entry_len(&file, bet.id()), Some(X_ONLY));
+        assert!(!bob.sending.as_ref().unwrap().pq);
+        bet.open(&file).unwrap();
+        // The same if the other app says it speaks the level before.
+        bob.speaks.insert(bet.id(), 2);
+        assert!(!bob.hybrid_ok());
+        bob.speaks.remove(&bet.id());
+
+        // Bobbette's file shows her app is up to date, and that she has
+        // learned the same of Bob's: her key gains its second half there
+        // and then.
+        let generation = bob.sending.as_ref().unwrap().generation;
+        let file = bet.seal(None, 4, &mut e);
+        assert!(bet.has_kem());
+        assert_eq!(entry_len(&file, bob.id()), Some(X_ONLY), "Bob has no second half yet");
+        bob.open(&file).unwrap();
+        assert!(bob.older_peers().is_empty() && bob.peers_below(2).is_empty());
+
+        // Bob's next file announces his, and starts a new chain, since
+        // the key of the old one went out under X25519 alone.
+        let file = bob.seal(None, 5, &mut e);
+        assert!(bob.has_kem());
+        assert_eq!(bob.sending.as_ref().unwrap().generation, generation + 1);
+        assert_eq!(entry_len(&file, bet.id()), Some(BOTH));
+        assert!(bob.sending.as_ref().unwrap().pq);
+        bet.open(&file).unwrap();
+
+        // And Bobbette's next does the same for her chain.
+        let generation = bet.sending.as_ref().unwrap().generation;
+        let file = bet.seal(None, 6, &mut e);
+        assert_eq!(bet.sending.as_ref().unwrap().generation, generation + 1);
+        assert_eq!(entry_len(&file, bob.id()), Some(BOTH));
+        bob.open(&file).unwrap();
+        assert!(bob.weak_peers().is_empty() && bet.weak_peers().is_empty());
+        assert_eq!(bob.state, bet.state);
+
+        // From here nothing more changes of itself.
+        let generations = (bob.sending.as_ref().unwrap().generation, bet.sending.as_ref().unwrap().generation);
+        let file = bob.seal(None, 7, &mut e);
+        assert_eq!(entry_len(&file, bet.id()), None);
+        bet.open(&file).unwrap();
+        let file = bet.seal(None, 8, &mut e);
+        bob.open(&file).unwrap();
+        assert_eq!(generations, (bob.sending.as_ref().unwrap().generation, bet.sending.as_ref().unwrap().generation));
+
+        // What was saved before the change still loads, and what is saved
+        // now keeps the second half.
+        let again = Replica::load(&bob.save()).unwrap();
+        assert!(again.has_kem());
+        assert_eq!(again.save(), bob.save());
+    }
+
+    #[test]
+    fn an_older_device_let_into_a_space_that_has_moved_on_holds_nothing_back() {
+        let mut e = Rng(0x0dd_ba11_5eed_0003);
+        let mut bob = Replica::found("Bob", "phone", 1, &mut e);
+        let joining = Joining::new("Bobbette", "phone", &mut e);
+        let welcome = bob.admit(joining.invite(), None, 2, &mut e).unwrap();
+        let mut bet = joining.accept(&bob.card(), &welcome).unwrap();
+        let file = bet.seal(None, 3, &mut e);
+        bob.open(&file).unwrap();
+        let file = bob.seal(None, 4, &mut e);
+        bet.open(&file).unwrap();
+        assert!(bob.sending.as_ref().unwrap().pq);
+
+        // A tablet showing the older form of code is let in by Bob. Its
+        // welcome can only be sealed to X25519, and carries both chains.
+        let tablet = old_joining("Bob", "tablet", &mut e);
+        let welcome = bob.admit(tablet.invite(), None, 5, &mut e).unwrap();
+        assert!(!bob.sending.as_ref().unwrap().pq);
+        assert_eq!(bob.weak_peers(), vec![tablet.invite().replica]);
+        // The files here need level 3, which an app that old would refuse
+        // until it is updated; this one is as if it had been.
+        let mut tab = tablet.accept(&bob.card(), &welcome).unwrap();
+        assert!(!tab.has_kem());
+
+        // Bobbette learns of the tablet, and that her chain key may have
+        // gone to it the weaker way.
+        let file = bob.seal(None, 6, &mut e);
+        assert_eq!(entry_len(&file, tab.id()), Some(X_ONLY), "sent again until the tablet says it has it");
+        bet.open(&file).unwrap();
+        assert!(!bet.sending.as_ref().unwrap().pq);
+        // The space already holds the longer keys, so the tablet need wait
+        // for nobody: its first file announces its own.
+        tab.open(&file).unwrap();
+        let file = tab.seal(None, 7, &mut e);
+        assert!(tab.has_kem());
+        bob.open(&file).unwrap();
+        bet.open(&file).unwrap();
+        assert!(bob.weak_peers().is_empty() && bet.weak_peers().is_empty());
+
+        // Both then leave behind the chains the old welcome carried.
+        let (b, t) = (bob.sending.as_ref().unwrap().generation, bet.sending.as_ref().unwrap().generation);
+        let file = bob.seal(None, 8, &mut e);
+        assert_eq!(bob.sending.as_ref().unwrap().generation, b + 1);
+        assert_eq!(entry_len(&file, tab.id()), Some(BOTH));
+        tab.open(&file).unwrap();
+        bet.open(&file).unwrap();
+        let file = bet.seal(None, 9, &mut e);
+        assert_eq!(bet.sending.as_ref().unwrap().generation, t + 1);
+        assert_eq!(entry_len(&file, tab.id()), Some(BOTH));
+        tab.open(&file).unwrap();
+        bob.open(&file).unwrap();
+        assert_eq!(bob.state, tab.state);
+    }
+
+    #[test]
+    fn a_newcomers_longer_key_waits_while_a_members_app_is_too_old_to_read_it() {
+        let mut e = Rng(0x0dd_ba11_5eed_0004);
+        let mut bob = old_founder(&mut e);
+        let old = old_joining("Bobbette", "phone", &mut e);
+        let welcome = bob.admit(old.invite(), None, 2, &mut e).unwrap();
+        let mut bet = old.accept(&bob.card(), &welcome).unwrap();
+
+        // Bob lets in a tablet with a new app while Bobbette's app is, as
+        // far as he knows, an old one.
+        let joining = Joining::new("Bob", "tablet", &mut e);
+        let welcome = bob.admit(joining.invite(), None, 3, &mut e).unwrap();
+        let mut tab = joining.accept(&bob.card(), &welcome).unwrap();
+        // The welcome itself went under both keys, but the op that tells
+        // the others of the tablet says nothing Bobbette's app could not
+        // read, and the tablet holds its longer key back.
+        assert!(!tab.has_kem() && !bob.has_kem());
+        assert_eq!(bob.state.level(), 1);
+        assert_eq!(bob.speaks(tab.id()), 3, "a device that showed the new code is not an older one");
+        let file = bob.seal(None, 4, &mut e);
+        assert_eq!(bob.bundle(None, 4).needs, 1);
+        bet.open(&file).unwrap();
+        tab.open(&file).unwrap();
+
+        // Once all three have heard from each other, all three gain it.
+        for round in 0..3u64 {
+            let now = 10 + round * 10;
+            let file = bet.seal(None, now, &mut e);
+            bob.open(&file).unwrap();
+            tab.open(&file).unwrap();
+            let file = tab.seal(None, now + 1, &mut e);
+            bob.open(&file).unwrap();
+            bet.open(&file).unwrap();
+            let file = bob.seal(None, now + 2, &mut e);
+            bet.open(&file).unwrap();
+            tab.open(&file).unwrap();
+        }
+        for r in [&bob, &bet, &tab] {
+            assert!(r.has_kem() && r.weak_peers().is_empty());
+            assert!(r.sending.as_ref().unwrap().pq);
+        }
+        assert_eq!(bob.state, bet.state);
+        assert_eq!(bob.state, tab.state);
+    }
+
+    #[test]
+    fn a_move_file_is_sealed_to_both_keys() {
+        let mut e = Rng(0x0dd_ba11_5eed_0005);
+        let joining = Joining::new("Bob", "new phone", &mut e);
+        let file = seal_move(joining.invite(), b"everything", &mut e);
+        assert_eq!(joining.open_move(&file).unwrap(), b"everything");
+        let mut weak = joining.clone();
+        weak.kem = None;
+        assert_eq!(weak.open_move(&file), Err(ReceiveError::Forged));
+        // One begun by an older app still works as it did.
+        let old = old_joining("Bob", "new phone", &mut e);
+        let file = seal_move(old.invite(), b"everything", &mut e);
+        assert_eq!(old.open_move(&file).unwrap(), b"everything");
     }
 }
