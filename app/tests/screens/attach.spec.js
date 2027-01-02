@@ -141,7 +141,11 @@ test('a file that has not arrived yet says so', async ({ page, device }) => {
   await expect(page.locator('.sheet')).toContainText('has not arrived on this device yet');
 });
 
-test('a device not known to be up to date is named before a file is attached', async ({ page, device }) => {
+// A device that showed the joining code of this version is known to be
+// up to date from the code itself, so nothing is said before a file is
+// attached. (A device with an older Top Drawer is still named; only the
+// core's tests can make one: `wire`, "a space from before".)
+test('a device just let in is not named as older before a file is attached', async ({ page, device }) => {
   const [mine, tablet] = [await device(), await device()];
   const space = await mine.setUp('Bob', 'Phone');
   await mine.add(space, 'note', { title: 'Passport' });
@@ -151,16 +155,9 @@ test('a device not known to be up to date is named before a file is attached', a
   await tablet.call('join_card', { code: admitted.code });
   await tablet.open(admitted.welcome);
 
-  // Nothing has come back from the tablet yet, so what it runs is not known.
+  // Nothing has come back from the tablet yet.
   await signIn(page, mine, 'Bob', 'Phone');
   await page.click('.row:has(.title:text-is("Passport"))');
-  await expect(page.locator('.files .caution')).toContainText('Bob (Tablet) is not known to have a Top Drawer new enough');
-
-  // A file from it says what it runs, and the warning goes.
-  await mine.open(await tablet.send(space));
-  await page.reload();
-  await page.fill('.gate input[type=password]', 'correct horse');
-  await page.click('.gate button[type=submit]');
   await expect(page.locator('.files h2')).toBeVisible();
   await expect(page.locator('.files .caution')).toHaveCount(0);
 });

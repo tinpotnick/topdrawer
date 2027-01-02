@@ -61,7 +61,9 @@ test('everything moves to a new device, and the old one is cleared', async ({ pa
   await second.click('.sheet .btn:has-text("Later")');
   await expect(second.locator('.tabs .tab:not(.add)')).toHaveText(['Mine', 'Work']);
   await expect(second.locator('.row .title')).toHaveText('Bins');
-  expect(await strips(second)).toEqual(['Nothing here is backed up', '1 change to send']);
+  // Two changes: this device's second signing key, and that the old
+  // device is no longer in the space.
+  expect(await strips(second)).toEqual(['Nothing here is backed up', '2 changes to send']);
 
   // The other person's device takes the new one's first file as it is.
   const told = await hers.open(await fresh.send(shared));

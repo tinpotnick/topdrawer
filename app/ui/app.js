@@ -268,7 +268,9 @@ function qrCode(rows, label) {
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   path.setAttribute('d', d);
   svg.append(path);
-  return h('div.qr', null, svg);
+  // A code with a long key in it has many more squares, and is shown as
+  // large as the screen allows so that each is big enough for a camera.
+  return h(rows.length > 80 ? 'div.qr.fine' : 'div.qr', null, svg);
 }
 
 /// Hand a sealed file to the person to send: the share sheet on a phone,
@@ -2016,6 +2018,11 @@ async function showMembers({ space }) {
       h('button.icon-btn', { 'aria-label': 'Back', onclick: () => history.back() }, icon('back'))),
     h('h1', null, 'People and devices'),
     h('p.lead', null, `Everyone here sees everything in ${m.name}.`),
+    // How the keys that open the files pass between these devices, and
+    // how the files are signed (SPEC.md §7.9). Nothing is said for a space on this device only.
+    m.both_locks !== null && h('p.soft.small.locks', null, m.both_locks
+      ? 'Files between these devices are locked and signed in two separate ways. Both would have to be broken to read one or to fake one.'
+      : 'Files between these devices are locked and signed in one way for now. A second is added by itself once every device here has an up-to-date Top Drawer and files have passed each way.'),
     m.people.map((p) => h('section.section', null,
       h('h2', null, p.you ? `${p.name} (you)` : p.name),
       h('div.card', null, p.devices.map((d) => h('div.row', null, glyph('device'),
@@ -2099,7 +2106,9 @@ function scanCode(title = 'Scan the code') {
       status.textContent = 'The camera cannot be used here. Use a picture of the code, such as a screenshot.';
     };
     if (!navigator.mediaDevices?.getUserMedia) return noCamera();
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }).then((s) => {
+    // A sharp picture: a code with many small squares is not read from a
+    // coarse one. A camera that cannot give this gives what it can.
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }).then((s) => {
       if (done) return s.getTracks().forEach((t) => t.stop());
       stream = s;
       video.srcObject = s;

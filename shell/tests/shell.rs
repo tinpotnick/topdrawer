@@ -385,10 +385,11 @@ fn pairing_and_passing_changes() {
     add(&mut bob, &space, "login", &[("title", "text", "Council tax"), ("password", "secret", "hunter2")]);
     assert!(bob.call("send", &json!({ "space": space }), NOW).unwrap_err().contains("Nobody else"));
 
-    // The codes are QR codes of a size a phone reads easily.
+    // The codes are QR codes of a size a phone can read. The joining code
+    // holds an ML-KEM key, so it is the finer of the two (SPEC.md §7.9).
     let invite = bobbette.call("join_start", &json!({}), NOW).unwrap();
     let rows = invite["qr"].as_array().unwrap();
-    assert!(rows.len() <= 57, "invite QR is {} modules wide", rows.len());
+    assert!(rows.len() <= 133, "invite QR is {} modules wide", rows.len());
     assert!(rows.iter().all(|r| r.as_str().unwrap().len() == rows.len()));
     // Asking again shows the same invite; it survives a lock.
     assert_eq!(bobbette.call("join_start", &json!({}), NOW).unwrap()["code"], invite["code"]);
@@ -1394,8 +1395,9 @@ fn moving_everything_to_a_new_device() {
 
     // The new device shows a code. It is not one for joining a single space.
     let code = new.call("move_start", &json!({}), NOW).unwrap();
-    assert!(text(&code["code"]).starts_with("tdmove:1:"));
-    assert!(code["qr"].as_array().unwrap().len() <= 57);
+    assert!(text(&code["code"]).starts_with("TDMOVE:2:"));
+    let side = code["qr"].as_array().unwrap().len();
+    assert!(side <= 133, "the code is {side} squares across");
     assert_eq!(new.call("overview", &json!({}), NOW).unwrap()["moving"]["code"], code["code"]);
     assert!(old.call("admit_read", &json!({ "space": shared, "code": code["code"] }), NOW).is_err());
     let joining = new.call("join_start", &json!({}), NOW).unwrap();
@@ -1623,20 +1625,34 @@ fn attached_files_are_backed_up_moved_and_follow_their_item() {
     assert_eq!(file_bytes(&mut new, &other, &moved, &file).unwrap(), b"a made-up scan");
 }
 
-/// A device is named as possibly older until a file from it shows its
-/// Top Drawer is as new as this one.
+/// A device that showed the longer code is known to be up to date before
+/// anything has been heard from it, and keys pass to it under both locks
+/// from the start (SPEC.md §7.9). What happens with a device from before
+/// is tested in the core, which can make one.
 #[test]
-fn a_device_not_known_to_be_up_to_date_is_named() {
+fn a_device_just_let_in_is_known_to_be_up_to_date() {
     let (a, c) = (Dir::new("older-a"), Dir::new("older-c"));
     let (mut bob, mut tablet) = (a.shell(), c.shell());
     let space = setup_as(&mut bob, "Bob", "Laptop");
     setup_as(&mut tablet, "Bob", "Tablet");
     assert_eq!(space_of(&mut bob, &space)["older"], json!([]));
+    assert_eq!(bob.call("members", &json!({ "space": space }), NOW).unwrap()["both_locks"], Json::Null);
+    let invite = tablet.call("join_start", &json!({}), NOW).unwrap();
+    assert!(text(&invite["code"]).starts_with("TDJOIN:2:"));
+    // The code holds a much longer key than it used to; it must still be
+    // a square a phone can read off a screen.
+    let side = invite["qr"].as_array().unwrap().len();
+    assert!(side <= 133, "the joining code is {side} squares across");
+    tablet.call("join_cancel", &json!({}), NOW).ok();
     pair(&mut bob, &space, &mut tablet, None);
-    assert_eq!(space_of(&mut bob, &space)["older"], json!(["Bob (Tablet)"]));
-    let members = bob.call("members", &json!({ "space": space }), NOW).unwrap();
-    let devices: Vec<Json> = members["people"].as_array().unwrap().iter().flat_map(|p| p["devices"].as_array().unwrap().clone()).collect();
-    assert_eq!(devices.iter().map(|d| d["older"].clone()).collect::<Vec<_>>(), [json!(false), json!(true)]);
-    carry(&mut tablet, &mut bob, &space);
     assert_eq!(space_of(&mut bob, &space)["older"], json!([]));
+    for shell in [&mut bob, &mut tablet] {
+        let members = shell.call("members", &json!({ "space": space }), NOW).unwrap();
+        let devices: Vec<Json> = members["people"].as_array().unwrap().iter().flat_map(|p| p["devices"].as_array().unwrap().clone()).collect();
+        assert_eq!(devices.iter().map(|d| d["older"].clone()).collect::<Vec<_>>(), [json!(false), json!(false)]);
+        assert_eq!(members["both_locks"], json!(true));
+    }
+    carry(&mut tablet, &mut bob, &space);
+    carry(&mut bob, &mut tablet, &space);
+    assert_eq!(bob.call("members", &json!({ "space": space }), NOW).unwrap()["both_locks"], json!(true));
 }

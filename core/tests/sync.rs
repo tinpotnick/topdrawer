@@ -200,7 +200,9 @@ fn third_replica_relays_and_is_introduced_by_its_admitter() {
     orphan.ops.retain(|s| *s != admission);
     let mut early = bet.clone();
     let r = early.receive(&orphan).unwrap();
-    assert_eq!((r.applied_total(), r.unknown_author), (0, 1));
+    // Two ops of the tablet's: the announcement of its second signing
+    // key, and the note.
+    assert_eq!((r.applied_total(), r.unknown_author), (0, 2));
     assert!(early.state().item(iid(7)).is_none());
 
     bet.receive(&relayed).unwrap();
@@ -211,7 +213,7 @@ fn third_replica_relays_and_is_introduced_by_its_admitter() {
     phone.receive(&bet.bundle(None, 9)).unwrap();
     tablet.receive(&phone.bundle(Some(&only(&tablet)), 10)).unwrap();
     let s = status_of(&tablet, &bet);
-    assert_eq!((s.has_of_mine, s.mine_total), (1, 1));
+    assert_eq!((s.has_of_mine, s.mine_total), (2, 2));
     assert_eq!(s.heard, None, "known second-hand, never heard from directly");
 }
 

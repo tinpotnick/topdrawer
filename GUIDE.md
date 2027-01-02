@@ -371,7 +371,9 @@ Both of you need Top Drawer, and you need to be in the same room.
 5. They send one file back, and you open it.
 
 At each step you can press **Scan with the camera** and point it at the
-other screen. If a camera cannot be used, copy the code on one device and
+other screen. The first code is a fine one, with a great many small
+squares: hold the camera close enough that the code fills the picture, and
+keep it still for a moment. If a camera cannot be used, copy the code on one device and
 paste it on the other.
 
 The same steps add a second device of your own.
@@ -438,6 +440,32 @@ that file is on your device, and nothing in it has been lost.
 
 Under **People and devices**, a device shown as **Has an older Top Drawer**
 is one that would refuse such a file.
+
+### Two locks on the files you pass
+
+The files that go between the devices in a space are locked in two
+separate ways, built on different mathematics. Someone would have to break
+both to read one. In the same way each file is signed twice, so that
+someone would have to break both to pass off a file as coming from one of
+your devices, or to let a device into the space or put one out. The
+second of each was added in January 2027, after reports that the kind Top
+Drawer had relied on might be weaker than thought.
+
+**People and devices** says which a space has:
+
+- **Locked and signed in two separate ways.** Nothing to do.
+- **Locked and signed in one way for now.** Some device in the space has not yet
+  updated Top Drawer, or has not sent a file since it did. Update Top
+  Drawer on every device, then pass files each way once or twice as you
+  normally would. The second lock and the second signature are added by
+  themselves.
+
+A space you start now has both from the beginning. A device with an older
+Top Drawer cannot read the new joining code: update it first.
+
+What you sent before the second lock was added is no safer than it was. If
+you think someone kept copies of those files, change the passwords that
+were in them.
 
 ## Backup
 
@@ -577,7 +605,19 @@ address in your browser.
   has opened Top Drawer.
 - The files you pass to other people are encrypted. Only the devices in that
   space can open them, so it is safe to send them by ordinary message or
-  email.
+  email. Once every device in a space has an up-to-date Top Drawer, the
+  keys that open them pass between the devices under two separate locks,
+  and each file is signed in two separate ways to show which device made
+  it (see "Two locks on the files you pass").
+- Who is in a space is protected the same way: letting a device in, or
+  removing one, is signed twice by the device that did it.
+- A single change inside a file (an edit to an item, say) is marked with
+  one signature, not two. Nobody outside the space can use that. Someone
+  inside it, if that one signature were ever broken, could make a change
+  look as if another person in the space had made it. They could already
+  read and change everything there.
+- The codes shown when a device joins hold nothing secret. Someone who
+  photographs one cannot read anything with it.
 - The Android app has no permission to use the internet at all.
 - When Top Drawer locks while you are part way through filling something
   in, what you had typed is kept, hidden behind the unlock screen, until
@@ -629,6 +669,12 @@ address in your browser.
 - **Anything you copy.** While it is on the clipboard, other apps on the
   device may be able to read it. Passwords are cleared after 30 seconds;
   other details stay until you copy something else.
+- **Files passed before a space had its second lock.** Until every device
+  in a space has an up-to-date Top Drawer, and for everything sent before
+  January 2027, the keys that open the files passed between devices rest
+  on one kind of lock. If that kind were broken, someone who had kept
+  copies of those files could read them. Top Drawer cannot reach back and
+  change what has already been sent.
 - **What a file gives away without being opened.** Someone who sees a file
   you sent cannot read it, but can see its size, when it was sent, and that
   it is a Top Drawer file. Files for the same space can be told to belong

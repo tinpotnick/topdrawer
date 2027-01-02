@@ -198,7 +198,12 @@ fn newcomer_reaches_members_it_has_not_met() {
     w.bob.open(&unaware).unwrap();
 
     let mut tablet = join(&mut w.bob, "Bob", "tablet", 20, &mut w.e);
-    assert_eq!(tablet.state(), w.bob.state(), "the welcome carried everything");
+    assert_eq!(
+        tablet.state().items().collect::<Vec<_>>(),
+        w.bob.state().items().collect::<Vec<_>>(),
+        "the welcome carried everything"
+    );
+    assert_eq!(tablet.peers(), std::collections::BTreeSet::from([w.bob.id(), w.bet.id()]));
 
     // The welcome also passed on where her key chain had got to, so the
     // tablet can open a bundle she made without knowing it existed.
@@ -405,17 +410,17 @@ fn a_file_says_what_it_needs_and_a_newer_one_is_refused_whole() {
     // The same contents at a level this app speaks go in.
     w.bet.receive(&bundle).unwrap();
 
-    // An app from before levels says nothing about itself: it counts as
-    // the first, and is listed as older until it says otherwise.
+    // A device whose key has its ML-KEM half can only be running an app
+    // that speaks level 3, whatever an old file from it says. (What an app
+    // from before levels counts as is tested beside the key handover, in
+    // the core's own tests of `wire`.)
     let mut old = w.bet.bundle(None, 34);
     old.speaks = 0;
     w.bob.receive(&old).unwrap();
-    assert_eq!(w.bob.speaks(w.bet.id()), 1);
-    assert_eq!(w.bob.older_peers(), vec![w.bet.id()]);
-    w.bob.receive(&w.bet.bundle(None, 35)).unwrap();
-    assert!(w.bob.older_peers().is_empty());
+    assert_eq!(w.bob.speaks(w.bet.id()), 3);
 
-    // A device just let in has not been heard from, so is not yet known.
+    // The same goes for a device just let in, before it has been heard from.
     let tablet = join(&mut w.bob, "Bob", "tablet", 36, &mut w.e);
-    assert_eq!(w.bob.older_peers(), vec![tablet.id()]);
+    assert_eq!(w.bob.speaks(tablet.id()), 3);
+    assert!(w.bob.older_peers().is_empty());
 }

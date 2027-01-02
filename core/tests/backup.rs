@@ -88,7 +88,55 @@ fn a_newcomer_after_folding_still_checks_who_the_members_are() {
     w.bob.set_field(iid(3), "note", text("for the tablet"), 22);
     tab.open(&w.bob.seal(None, 23, &mut w.e)).unwrap();
     assert_eq!(tab.state().item(iid(3)).unwrap().value("note"), Some(&text("for the tablet")));
+    // The tablet has announced its second signing key; once Bob has the
+    // tablet's first file the two hold the same.
+    w.bob.open(&tab.seal(None, 24, &mut w.e)).unwrap();
     assert_eq!(tab.state(), w.bob.state());
+}
+
+/// Found by the randomised tests: a snapshot carries the content of
+/// everyone its sender accepts. A device that knows better must not keep
+/// what came from someone who was let in by a device already removed.
+#[test]
+fn a_snapshot_does_not_bring_in_what_an_unadmitted_device_wrote() {
+    let mut w = world();
+    let mut cat = join(&mut w.bob, "Cat", "phone", 6, &mut w.e);
+    for _ in 0..2 {
+        for r in [&mut w.bet, &mut cat] {
+            r.open(&w.bob.seal(None, 7, &mut w.e)).unwrap();
+            w.bob.open(&r.seal(None, 7, &mut w.e)).unwrap();
+        }
+    }
+
+    // Bob removes Cat, and then lets a tablet in: it knows of the removal.
+    // Bobbette and Cat have not heard.
+    w.bob.remove(cat.id(), 8).unwrap();
+    let mut tab = join(&mut w.bob, "Bob", "tablet", 9, &mut w.e);
+
+    // Cat, none the wiser, lets Dan in, and Dan writes something.
+    let mut dan = join(&mut cat, "Dan", "phone", 10, &mut w.e);
+    dan.set_field(iid(7), "title", text("Slipped in"), 11);
+    w.bet.open(&cat.seal(None, 12, &mut w.e)).unwrap();
+    w.bet.open(&dan.seal(None, 12, &mut w.e)).unwrap();
+    w.bet.set_field(iid(5), "title", text("Boiler service"), 13);
+    assert_eq!(w.bet.state().item(iid(7)).unwrap().value("title"), Some(&text("Slipped in")));
+
+    // What Bobbette sends carries a snapshot: her data as she holds it,
+    // Dan's change included.
+    let mut bundle = w.bet.bundle(None, 14);
+    bundle.snapshot = Some(Snapshot { base: Default::default(), content: w.bet.state().clone(), certs: Vec::new() });
+    let receipt = tab.receive(&bundle).unwrap();
+    assert!(receipt.snapshot);
+    assert_eq!(tab.state().item(iid(5)).unwrap().value("title"), Some(&text("Boiler service")));
+    assert!(tab.state().item(iid(7)).is_none(), "what Dan wrote came along in the snapshot and was kept");
+    assert_eq!(tab.label(dan.id()), None);
+
+    // And it ends up holding what Bob holds, who never took Dan's change.
+    w.bob.receive(&w.bet.bundle(None, 15)).unwrap();
+    tab.open(&w.bob.seal(None, 16, &mut w.e)).unwrap();
+    w.bob.open(&tab.seal(None, 17, &mut w.e)).unwrap();
+    assert!(w.bob.state().item(iid(7)).is_none());
+    assert_eq!(tab.state().items().count(), w.bob.state().items().count());
 }
 
 #[test]

@@ -339,10 +339,10 @@ pub(crate) fn to_send(space: &Replica, sent: u64) -> u64 {
     own_changes(space).saturating_sub(sent).min(unconfirmed(space))
 }
 
-/// The other devices not known to have a Top Drawer as new as this one,
-/// by name: they may refuse a file that uses something newer.
+/// The other devices not known to have a Top Drawer that takes attached
+/// files (format level 2), by name: they would refuse a file with one.
 pub(crate) fn older(space: &Replica) -> Vec<String> {
-    space.older_peers().into_iter().map(|r| who(space, r)).map(|w| format!("{} ({})", w["person"].as_str().unwrap_or_default(), w["device"].as_str().unwrap_or_default())).collect()
+    space.peers_below(2).into_iter().map(|r| who(space, r)).map(|w| format!("{} ({})", w["person"].as_str().unwrap_or_default(), w["device"].as_str().unwrap_or_default())).collect()
 }
 
 /// The other devices that are still to be sent something, by name.
@@ -401,6 +401,9 @@ fn members_view(space: &Replica, name: &str) -> Json {
         "space": space.space().to_string(),
         "name": name,
         "member": space.is_member(),
+        // Whether keys pass between these devices under both locks
+        // (SPEC.md §7.9). Null where the space is on this device only.
+        "both_locks": space.sealed_both_ways(),
         "people": people.into_iter().map(|p| p.2).collect::<Vec<_>>(),
         "removed": removed.into_iter().map(|r| r.1).collect::<Vec<_>>(),
     })
