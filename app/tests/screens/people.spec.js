@@ -15,7 +15,7 @@ test('People and devices says how files between the devices are locked', async (
   await page.click('.tab:has-text("Mine")');
   await page.click('button.where');
   await expect(page.locator('h1')).toHaveText('People and devices');
-  await expect(page.locator('.locks')).toContainText('locked in two separate ways');
+  await expect(page.locator('.locks')).toContainText('locked and signed in two separate ways');
 
   // A space on this device only passes no files, so says nothing of it.
   expect((await mine.call('members', { space: alone })).both_locks).toBe(null);

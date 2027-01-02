@@ -1,6 +1,6 @@
 # Top Drawer — zero-hosting shared personal information manager
 
-Status: draft 0.58 (2027-01-02). Everything here is open to change.
+Status: draft 0.59 (2027-01-02). Everything here is open to change.
 
 ## 1. The idea
 
@@ -457,6 +457,15 @@ wording.
   is never taken on trust, so a snapshot cannot let anyone in or redirect
   anyone's keys.
 - A snapshot from a device believed removed is never looked at (§7.5).
+- A snapshot carries the content of everyone its *sender* accepts. If the
+  receiver holds the op that let one of those devices in and knows it does
+  not count (it was made by a device already removed), what that device
+  wrote is dropped from what the snapshot brought, as its ops would have
+  been. Without this the receiver kept it and the sender, on learning of
+  the removal, dropped it, and the two never agreed again. Found by the
+  randomised tests while draft 0.59 was being built; the fault was in
+  every release up to 0.1.5 and needed a removal, a device let in by the
+  removed one, and a snapshot, all crossing in the post.
 - A replica that has gone silent blocks compaction. That is fine at this scale;
   the remedy is removing the dead replica (§7.5).
 - Not built: dropping old history or tombstones. Everything ever written to a
@@ -498,7 +507,9 @@ body        XChaCha20-Poly1305( signature 64 ‖ DEFLATE( CBOR(Bundle) ) )
   the encryption and is covered by the sender's signature, so no byte of the
   file can be altered undetected.
 - The signature is the sender's Ed25519 over the label `topdrawer/v1/bundle`,
-  the header, and the uncompressed CBOR body.
+  the header, and the uncompressed CBOR body. Since draft 0.59 a sender
+  with an ML-DSA key adds its ML-DSA-65 signature over the same, after the
+  compressed body (§7.9).
 - Compression is raw DEFLATE rather than zstd: a pure-Rust implementation
   keeps the core free of C dependencies, which matters for the phone builds.
 - File name: `sync-<date>.topdrawer`. No names, no space title in the clear.
@@ -574,6 +585,9 @@ installed.
 
 - **Signing key** (Ed25519), one per replica, long-lived. This *is* the
   replica's identity. It signs ops and bundles and is never used to encrypt.
+  Since draft 0.59 an ML-DSA-65 key beside it, also long-lived, signs
+  bundles, welcomes and the ops that decide membership a second time
+  (§7.9).
 - **Box key**, one per replica, rotating: an X25519 key and, since draft
   0.58, an ML-KEM-768 key beside it (§7.9). Used only to receive sealed
   chain keys. A replica announces a new one with a `SetBoxKey` op, at the
@@ -648,12 +662,14 @@ introduction.
 
 1. **Joiner shows a QR, the *invite*** (`TDJOIN:2:…`; `tdjoin:1:…` from an
    app before draft 0.58): its replica id, signing public key, first box
-   key with its ML-KEM half, a one-time *pairing* box key, and the person
-   and device names it suggests.
+   key with its ML-KEM half, the hash of its ML-DSA signing key (§7.9), a
+   one-time *pairing* box key, and the person and device names it
+   suggests.
 2. **Member scans it**, says whether this is a new person or another device
    of someone already in the space, and authors `AddReplica`.
 3. **Member shows a QR, its *card*** (`tdcard:1:…`): space id, its replica id
-   and signing public key. Joiner scans it.
+   and signing public key, and the hash of its ML-DSA key when it has one.
+   Joiner scans it.
 4. **Member sends the welcome** as a file over any transport: sealed to the
    pairing key and the invite's ML-KEM key together (§7.9), signed by the
    member. It contains every op the member holds
@@ -663,8 +679,9 @@ introduction.
    step 3, replays the ops, and insists that the history is complete, that it
    leads from the founder (verified through the space id) to the scanned
    member under the scanned key, and that it shows this device admitted. It
-   then destroys the pairing private key and sends its first bundle, which
-   carries its chain key for everyone.
+   then destroys the pairing private key, announces its ML-DSA key as its
+   first op (§7.9), and sends its first bundle, which carries its chain
+   key for everyone.
 
 The welcome file is useless to anyone else: it only opens with a key that
 existed for a few minutes on the joiner's phone. Adding your own second device
@@ -696,7 +713,8 @@ of one decryption and merge before being refused.
 16; then a sealed box (§7.3) to the pairing key, with that header bound in,
 of: signature 64 ‖ DEFLATE(CBOR(ops and levels, chain positions)). The
 signature is Ed25519 over `topdrawer/v1/welcome`, the header and the
-uncompressed contents.
+uncompressed contents; a member with an ML-DSA key adds that signature
+after the compressed contents, as on a bundle (§7.9).
 
 ### 7.5 Removal
 
@@ -745,7 +763,8 @@ transport cannot see who signed.
   Forward secrecy reaches back only as far as each device has caught up.
 - A sealed chain key is exposed until the box key it was sealed to is rotated
   out and deleted.
-- Signatures are Ed25519 alone (§7.9, "What this does not do").
+- An ordinary change is signed with Ed25519 alone; files and changes of
+  membership are signed twice (§7.9, "What this does not do").
 - Backups (§8) are not forward secret; that is what a backup is.
 - Metadata: size, timing, sender id and bundle counter are visible, and
   `spaceHint` links bundles of the same space.
@@ -838,7 +857,7 @@ already read everything on it. The move file is as safe to send as a
 welcome: it opens only with a key that exists for a few minutes on the new
 device.
 
-### 7.9 Handing keys over under two locks (asked for by the user; built 2027-01-02)
+### 7.9 Handing keys over under two locks, and signing twice (asked for by the user; built 2027-01-02)
 
 **Why.** In December 2026 two AI laboratories said that unreleased models
 had found weaknesses in some widely used cryptography, and press reports
@@ -905,8 +924,10 @@ curve broken.
   `TDJOIN:2:…` and `TDMOVE:2:…`. That is within a few per cent of raw
   bytes and still text that can be copied. The 45th such character, the
   space, is left out so that a pasted code can be trimmed.
-- The result is a square 125 across where it was 57. It is drawn as wide
-  as the screen allows, and the camera is asked for a sharper picture.
+- The result is a square 129 across where it was 57 (125 with the
+  ML-KEM key; the hash of the ML-DSA key, draft 0.59, took it to 129).
+  It is drawn as wide as the screen allows, and the camera is asked for
+  a sharper picture.
   **Tried on real phones: not yet.** If it does not scan reliably, the
   agreed fallback is the same code shown as three smaller squares in turn.
 - An app from before this shows `tdjoin:1:…`, which is still read. An app
@@ -946,34 +967,104 @@ and so does the data of a space in which any device has one. So:
   under X25519 alone, in a file someone else kept a copy of, is as exposed
   as it ever was, and with it the bundles on that chain. Only changing the
   passwords in them mends that.
-- **Signatures are still Ed25519 alone.** The user agreed to do key
-  handover first. What a broken Ed25519 would allow is narrower: a bundle
-  is encrypted under a chain key only members hold, so an outsider still
-  cannot make one that opens. A *member* (or a removed member, for files
-  the others still accept) could pass changes off as another member's.
-  And someone who had seen both pairing codes could forge a welcome. The
-  replacement, ML-DSA, adds about 3.3 KB to every signature; signing each
-  op that way would swell every change, so how to do it is its own piece
-  of work.
+- **An ordinary change is still signed with Ed25519 alone** (see
+  "Signing twice" below for what is signed twice and why not this).
 - **A device that is never updated, or never sends a file, holds the
   whole space at one lock.** The app says so but does not force it;
   removing the device is the way out.
 - **A public key is still never sent in the clear**, as before: in a QR
   code in the same room, or inside an encrypted file. Nothing now depends
   on that, but it costs nothing to keep.
-- **The ML-KEM code is the RustCrypto `ml-kem` crate**, in pure Rust like
-  the rest. It follows FIPS 203 and says of itself that it has never been
-  independently audited. That is one more reason for both locks and not
-  one, and one more thing for the review of §7.7.
+- **The ML-KEM and ML-DSA code is the RustCrypto `ml-kem` and `ml-dsa`
+  crates**, in pure Rust like the rest. They follow FIPS 203 and 204 and
+  each says of itself that it has never been independently audited. That
+  is one more reason for both and not one, and one more thing for the
+  review of §7.7.
 - **Backups and the device's own store** never used the curve and are
   unchanged.
 
+**Signing twice** (draft 0.59; the user asked for it straight after the
+handover was built). Ed25519 rests on the same curve as X25519, so the
+same worry applies to who made a file. The replacement is ML-DSA-65
+(FIPS 204), used beside Ed25519 and not in place of it, for the same
+reason as above: to forge, both must be broken. Its signatures are 3,309
+bytes and its public keys 1,952, which decides where it is used.
+
+- **What is signed twice.** Every bundle, every welcome, and every op
+  that decides who is a member or which key is whose: `Genesis`,
+  `AddReplica`, `DelReplica`, `SetBoxKey`, and the new `SetSignKey`.
+- **What is not.** Every other op: an edit, a delete, an attached file, a
+  name. A second signature there would add 3.3 KB to every change made
+  and kept. What Ed25519 alone leaves open is narrow. A bundle is
+  encrypted under a chain key only members hold, and is signed twice by
+  its sender, so nobody outside the space can put a change in. A *member*
+  who had broken another member's Ed25519 key could put an edit in their
+  own file and have it pass as that member's. Members can already read
+  and change everything, so what is lost is the truth of who changed
+  what, not the secrecy or the membership of the space.
+- **The key.** One ML-DSA-65 key per replica, kept as its 32-byte seed.
+  Signing is deterministic, with an empty context, over the same labelled
+  and length-framed message as the Ed25519 signature.
+- **On a bundle and a welcome** the second signature follows the
+  compressed body inside the encryption: `signature 64 ‖ DEFLATE(body) ‖
+  ML-DSA signature 3309`. It comes last so that an app from before it,
+  which stops reading where the compressed part ends, still gets as far
+  as the level the file needs and can say "made by a newer Top Drawer"
+  (§6.1). An op carries it as `dsa_sig` beside `sig`.
+- **How a device's key becomes known.**
+  - *The founder of a new space* puts it in `Genesis` (`dsa_key`). The
+    space id is then a hash of both its keys and the nonce (label
+    `topdrawer/v2/space`), so the founder's ML-DSA key is as fixed as its
+    Ed25519 key, and a space made with a stolen Ed25519 key is a
+    different space.
+  - *A device joining* puts the SHA-256 of its key in its code
+    (`dsa_hash`, 32 bytes; the key itself would not fit), and the member
+    copies that into `AddReplica`. The newcomer's first op is
+    `SetSignKey` with the key, made as it opens the welcome. Until that
+    op is held, nothing else of the newcomer's is accepted, and a file of
+    its that does not bring it is refused. A `SetSignKey` that does not
+    match the hash is refused.
+  - *A device from before* announces its key with `SetSignKey` at the
+    same moment as it gains the second half of its box key: when every
+    member's app is known to speak level 3. Only its first announcement
+    counts. Its ops up to that one stand on Ed25519 as they did; from it
+    on they need both. **This is the weak moment:** the announcement
+    itself can only be vouched for by Ed25519 (and by the bundle it came
+    in). Someone who could already forge that device's Ed25519 signature
+    *and* make a bundle the others would open, before the device itself
+    announced, could plant a key of their own. After the announcement has
+    reached the others that door is shut. A new space never has it.
+- **The member's card** (the code a newcomer scans back) carries the hash
+  of the member's key when it has one. The newcomer then requires the
+  history in the welcome to show a key with that hash, and the welcome to
+  be signed with it. A card without one (a member whose key is not yet
+  announced) asks for Ed25519 only, as before.
+- **Checking.** An op that needs the second signature is refused without
+  a good one, wherever it arrives from: a bundle, a welcome, or the
+  signed membership ops beside a snapshot. A bundle from a sender whose
+  ML-DSA key is known is refused without a good one; if the bundle is
+  where the key is first learned, the check is made after its ops are
+  read, on a copy, and nothing of it is kept if it fails. A file made
+  before the sender had the key, arriving after the key is known, is
+  refused as out of date; its ops come again in the next.
+- **Format level.** All of this needs level 3, like the ML-KEM key, and
+  follows the same rule: nothing is made that an un-updated member could
+  not read.
+- People and devices counts both together: "locked in two separate ways"
+  means every device has both halves of its box key and is held to an
+  ML-DSA key.
+
 **Checked.** The core's tests make a space from before, a device from
 before, and the mixtures, and follow each to the point where every chain
-has been replaced. `core/tests/upgrade.rs` loads what release 0.1.5 saved
-and the files it made, and carries on from them. The other direction was
-checked by hand when this was built: the code of 0.1.5 opened a sync file
-and a welcome made by this code for a household not yet all updated.
+has been replaced and every device signs twice. They take everything a
+member holds but its ML-DSA key and show that its files, its changes of
+membership, its welcome and a swap of its key are each refused.
+`core/tests/upgrade.rs` loads what release 0.1.5 saved and the files it
+made, and carries on from them. The other direction was checked by hand
+when each part was built: the code of 0.1.5 opened a sync file and a
+welcome made by this code for a household not yet all updated, read the
+card of a fully updated member, and, asked to join a household that had
+all updated, said the welcome needed a newer Top Drawer.
 
 ## 8. Backup and recovery
 

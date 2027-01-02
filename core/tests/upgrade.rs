@@ -77,10 +77,17 @@ fn a_household_from_the_release_before_carries_on_and_gains_the_second_key() {
     }
     for r in [&bob, &bet, &tab] {
         assert!(r.has_kem() && r.weak_peers().is_empty());
+        assert!(r.signs_both(), "each has announced its second signing key");
+        assert_eq!(r.sealed_both_ways(), Some(true));
         assert_eq!(r.state().items().count(), 4);
     }
     assert_eq!(bob.state(), bet.state());
     assert_eq!(bob.state(), tab.state());
+    // What is made from here on an app of the earlier release cannot take
+    // in, and must say so, not call it damaged.
+    bob.set_field(ItemId([5; 16]), "title", Value::Text("Dentist".into()), 70);
+    keep("bob-after-all-updated.file", &bob.seal(None, 70, &mut e));
+    keep("bob-card-after.txt", bob.card().to_text().as_bytes());
     // And it survives being saved.
     let again = Replica::load(&bob.save()).unwrap();
     assert!(again.has_kem());

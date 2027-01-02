@@ -126,6 +126,8 @@ bytes_type!(ItemId, 16, "One record (a policy, a login, a note…).");
 bytes_type!(PublicKey, 32, "An Ed25519 or X25519 public key.");
 bytes_type!(Signature, 64, "An Ed25519 signature.");
 bytes_type!(KemKey, 1184, "An ML-KEM-768 public key.");
+bytes_type!(DsaKey, 1952, "An ML-DSA-65 public key.");
+bytes_type!(KeyHash, 32, "The SHA-256 of a public key too long to show in a code.");
 bytes_type!(BlobId, 32, "An attached file, named by the SHA-256 of its bytes.");
 
 /// Opaque bytes: an encoded op, a sealed key.

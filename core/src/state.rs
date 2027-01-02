@@ -5,7 +5,7 @@
 //! applying an op twice changes nothing.
 
 use crate::ids::Blob;
-use crate::{BlobId, ItemId, KemKey, LevelVector, Op, OpBody, PersonId, PublicKey, ReplicaId, SpaceId, Stamp, Value};
+use crate::{BlobId, DsaKey, ItemId, KemKey, KeyHash, LevelVector, Op, OpBody, PersonId, PublicKey, ReplicaId, SpaceId, Stamp, Value};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,6 +19,10 @@ pub struct State {
     /// The ML-KEM half that went with that replacement, where it had one.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     kem_keys: BTreeMap<ReplicaId, KemKey>,
+    /// Each replica's announced ML-DSA key, with the seq of the op that
+    /// announced it. Only its first announcement counts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    sign_keys: BTreeMap<ReplicaId, (u64, DsaKey)>,
     renames: BTreeMap<PersonId, BTreeMap<Stamp, String>>,
     /// Backups of other spaces held here for safe keeping: the newest from
     /// each device that put one in (SPEC.md §8.3).
@@ -57,6 +61,19 @@ pub struct ReplicaInfo {
     /// The ML-KEM-768 half of the box key, if the device has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kem_key: Option<KemKey>,
+    /// Its ML-DSA-65 key, once known: the founder's from its first op,
+    /// anyone else's from their own announcement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsa_key: Option<DsaKey>,
+    /// What that key must hash to, when the device was let in by someone
+    /// who read the hash off its code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsa_hash: Option<KeyHash>,
+    /// The author's own seq from which its second signature is required:
+    /// 0 if it has been bound to that key since it was let in, otherwise
+    /// the seq of its announcement. Worked out, never stored.
+    #[serde(skip)]
+    pub dsa_from: u64,
     pub removed: Option<Removal>,
 }
 
@@ -164,19 +181,39 @@ impl State {
                 let it = self.items.entry(*item).or_default();
                 it.files.entry(*hash).or_default().dels.insert(stamp, adds.clone());
             }
-            OpBody::Genesis { sign_key, box_key, person, name, device, kem_key, .. } => {
+            OpBody::Genesis { sign_key, box_key, person, name, device, kem_key, dsa_key, .. } => {
                 self.member(op, Change::Admit {
                     founder: true,
                     replica: op.replica,
-                    info: ReplicaInfo { person: *person, device: device.clone(), sign_key: *sign_key, box_key: *box_key, kem_key: *kem_key, removed: None },
+                    info: ReplicaInfo {
+                        person: *person,
+                        device: device.clone(),
+                        sign_key: *sign_key,
+                        box_key: *box_key,
+                        kem_key: *kem_key,
+                        dsa_key: *dsa_key,
+                        dsa_hash: None,
+                        dsa_from: 0,
+                        removed: None,
+                    },
                     name: name.clone(),
                 });
             }
-            OpBody::AddReplica { replica, sign_key, box_key, person, name, device, kem_key } => {
+            OpBody::AddReplica { replica, sign_key, box_key, person, name, device, kem_key, dsa_hash } => {
                 self.member(op, Change::Admit {
                     founder: false,
                     replica: *replica,
-                    info: ReplicaInfo { person: *person, device: device.clone(), sign_key: *sign_key, box_key: *box_key, kem_key: *kem_key, removed: None },
+                    info: ReplicaInfo {
+                        person: *person,
+                        device: device.clone(),
+                        sign_key: *sign_key,
+                        box_key: *box_key,
+                        kem_key: *kem_key,
+                        dsa_key: None,
+                        dsa_hash: *dsa_hash,
+                        dsa_from: 0,
+                        removed: None,
+                    },
                     name: name.clone(),
                 });
             }
@@ -192,6 +229,15 @@ impl State {
                         Some(key) => self.kem_keys.insert(op.replica, *key),
                         None => self.kem_keys.remove(&op.replica),
                     };
+                    self.resolve();
+                }
+            }
+            OpBody::SetSignKey { dsa_key } => {
+                // An author's ops come in the order it made them, but a
+                // folded one may be met again: the earliest is the one.
+                let first = self.sign_keys.get(&op.replica).map_or(true, |&(seq, _)| op.seq < seq);
+                if first {
+                    self.sign_keys.insert(op.replica, (op.seq, *dsa_key));
                     self.resolve();
                 }
             }
@@ -217,7 +263,11 @@ impl State {
     pub(crate) fn is_membership(op: &Op) -> bool {
         matches!(
             op.body,
-            OpBody::Genesis { .. } | OpBody::AddReplica { .. } | OpBody::DelReplica { .. } | OpBody::SetBoxKey { .. }
+            OpBody::Genesis { .. }
+                | OpBody::AddReplica { .. }
+                | OpBody::DelReplica { .. }
+                | OpBody::SetBoxKey { .. }
+                | OpBody::SetSignKey { .. }
         )
     }
 
@@ -329,6 +379,23 @@ impl State {
                 info.kem_key = self.kem_keys.get(r).copied();
             }
         }
+        for (r, (seq, key)) in &self.sign_keys {
+            let Some(info) = replicas.get_mut(r) else { continue };
+            if info.dsa_key.is_some() {
+                continue;
+            }
+            match info.dsa_hash {
+                // Bound to this key since it was let in.
+                Some(hash) if hash.0 == crate::crypto::sha256(&[&key.0]) => info.dsa_key = Some(*key),
+                // Not the key it was let in under: it counts for nothing.
+                Some(_) => {}
+                // A device from before: bound from its announcement on.
+                None => {
+                    info.dsa_key = Some(*key);
+                    info.dsa_from = *seq;
+                }
+            }
+        }
         for (p, names) in &self.renames {
             if let (Some(held), Some(name)) = (people.get_mut(p), names.values().next_back()) {
                 *held = name.clone();
@@ -417,12 +484,44 @@ impl State {
         self.member_ops.retain(|_, op| op.author != r);
         self.box_keys.remove(&r);
         self.kem_keys.remove(&r);
+        self.sign_keys.remove(&r);
         for names in self.renames.values_mut() {
             names.retain(|s, _| s.replica != r);
         }
         self.renames.retain(|_, names| !names.is_empty());
         self.kept.retain(|(_, by), _| *by != r);
         self.resolve();
+    }
+
+    /// Replicas whose letting in is on record and does not count, and
+    /// which the content still has something from. (Content can also be
+    /// put down to devices with no such record, and that is left alone:
+    /// the devices of a space this one was restored from, for one.)
+    pub(crate) fn turned_away(&self) -> BTreeSet<ReplicaId> {
+        let named = self.member_ops.values().filter_map(|op| match &op.change {
+            Change::Admit { replica, .. } if !self.replicas.contains_key(replica) => Some(*replica),
+            _ => None,
+        });
+        let named: BTreeSet<ReplicaId> = named.collect();
+        if named.is_empty() {
+            return named;
+        }
+        let mut out = BTreeSet::new();
+        for item in self.items.values() {
+            out.extend(item.types.keys().map(|s| s.replica));
+            out.extend(item.deletes.keys().map(|s| s.replica));
+            out.extend(item.content.iter().map(|(a, _)| *a));
+            for field in item.fields.values() {
+                out.extend(field.writes.keys().map(|s| s.replica));
+            }
+            for file in item.files.values() {
+                out.extend(file.adds.keys().chain(file.dels.keys()).map(|s| s.replica));
+            }
+        }
+        out.extend(self.renames.values().flat_map(|names| names.keys().map(|s| s.replica)));
+        out.extend(self.kept.keys().map(|(_, by)| *by));
+        out.retain(|r| named.contains(r));
+        out
     }
 
     /// The highest lamport on anything held.
@@ -492,9 +591,10 @@ impl State {
     /// The lowest level of the format an app must speak to hold all of
     /// this (SPEC.md §6.1).
     pub(crate) fn level(&self) -> u32 {
-        let kem = |info: &ReplicaInfo| info.kem_key.is_some();
+        let kem = |info: &ReplicaInfo| info.kem_key.is_some() || info.dsa_key.is_some() || info.dsa_hash.is_some();
         if self.replicas.values().any(kem)
             || !self.kem_keys.is_empty()
+            || !self.sign_keys.is_empty()
             || self.member_ops.values().any(|op| matches!(&op.change, Change::Admit { info, .. } if kem(info)))
         {
             3

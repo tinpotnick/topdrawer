@@ -3,7 +3,7 @@
 use crate::crypto::{self, Entropy, KemSecret, Secret};
 use crate::ids::{Blob, BlobId};
 use crate::{
-    ItemId, KemKey, LevelVector, Op, OpBody, PersonId, PublicKey, ReplicaId, Signature, SignedOp, SpaceId,
+    DsaKey, ItemId, KemKey, KeyHash, LevelVector, Op, OpBody, PersonId, PublicKey, ReplicaId, Signature, SignedOp, SpaceId,
     Stamp, State, Value,
 };
 use serde::{Deserialize, Serialize};
@@ -36,8 +36,14 @@ pub fn from_cbor<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
     ciborium::de::from_reader_with_buffer(bytes, &mut working).ok()
 }
 
-fn space_id(sign_key: &PublicKey, nonce: &[u8; 16]) -> SpaceId {
-    let h = crypto::sha256(&[b"topdrawer/v1/space\0", &sign_key.0, nonce]);
+/// The id of a space: a hash of its founder's keys and a random nonce, so
+/// that the founder can be checked from the id alone. A founder with an
+/// ML-DSA key has that hashed in too.
+pub(crate) fn space_id(sign_key: &PublicKey, nonce: &[u8; 16], dsa_key: Option<&DsaKey>) -> SpaceId {
+    let h = match dsa_key {
+        None => crypto::sha256(&[b"topdrawer/v1/space\0", &sign_key.0, nonce]),
+        Some(dsa) => crypto::sha256(&[b"topdrawer/v2/space\0", &sign_key.0, nonce, &dsa.0]),
+    };
     SpaceId(h[..16].try_into().expect("16 of 32 bytes"))
 }
 
@@ -50,6 +56,10 @@ pub struct Card {
     pub sign_key: PublicKey,
     pub person: String,
     pub device: String,
+    /// The hash of the member's ML-DSA-65 key, when it has one: the
+    /// welcome must then carry a signature made with that key as well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsa_hash: Option<KeyHash>,
 }
 
 impl Card {
@@ -78,6 +88,10 @@ pub struct Invite {
     /// whose app came before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kem_key: Option<KemKey>,
+    /// The hash of its ML-DSA-65 key. The key is too long for the code;
+    /// the device announces it in its first file, and it must match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsa_hash: Option<KeyHash>,
 }
 
 impl Invite {
@@ -124,6 +138,9 @@ pub struct Joining {
     /// app from before it.
     #[serde(default)]
     pub(crate) kem: Option<KemSecret>,
+    /// The ML-DSA-65 signing key, as its seed.
+    #[serde(default)]
+    pub(crate) dsa: Option<Secret>,
 }
 
 impl Joining {
@@ -132,6 +149,7 @@ impl Joining {
         let boxk = Secret(entropy.bytes());
         let pairing = Secret(entropy.bytes());
         let kem = KemSecret::new(entropy);
+        let dsa = Secret(entropy.bytes());
         let invite = Invite {
             replica: ReplicaId(entropy.bytes()),
             sign_key: PublicKey(crypto::sign_public(&sign)),
@@ -140,8 +158,9 @@ impl Joining {
             person: person.into(),
             device: device.into(),
             kem_key: Some(KemKey(crypto::kem_public(&kem))),
+            dsa_hash: Some(KeyHash(crypto::sha256(&[&crypto::dsa_public(&dsa)]))),
         };
-        Joining { invite, sign, boxk, pairing, kem: Some(kem) }
+        Joining { invite, sign, boxk, pairing, kem: Some(kem), dsa: Some(dsa) }
     }
 
     pub fn invite(&self) -> &Invite {
@@ -268,6 +287,9 @@ pub struct Replica {
     pub(crate) boxk: Secret,
     /// The ML-KEM half of the box key, once this replica has one.
     pub(crate) kem: Option<KemSecret>,
+    /// The ML-DSA-65 signing key, as its seed. It is in use once the
+    /// state shows it announced.
+    pub(crate) dsa: Option<Secret>,
     /// Kept until every member is known to have seen the replacement.
     pub(crate) old_box: Vec<OldBox>,
     /// Per author, how many ops have been folded into the state and dropped.
@@ -308,6 +330,8 @@ struct Saved {
     boxk: Secret,
     #[serde(default)]
     kem: Option<KemSecret>,
+    #[serde(default)]
+    dsa: Option<Secret>,
     old_box: Vec<OldBox>,
     base: BTreeMap<ReplicaId, Mark>,
     state: State,
@@ -453,7 +477,14 @@ enum Ingest {
 }
 
 impl Replica {
-    pub(crate) fn blank(space: SpaceId, me: ReplicaId, sign: Secret, boxk: Secret, kem: Option<KemSecret>) -> Self {
+    pub(crate) fn blank(
+        space: SpaceId,
+        me: ReplicaId,
+        sign: Secret,
+        boxk: Secret,
+        kem: Option<KemSecret>,
+        dsa: Option<Secret>,
+    ) -> Self {
         Replica {
             space,
             me,
@@ -461,6 +492,7 @@ impl Replica {
             sign,
             boxk,
             kem,
+            dsa,
             old_box: Vec::new(),
             base: BTreeMap::new(),
             log: BTreeMap::new(),
@@ -490,7 +522,10 @@ impl Replica {
         let nonce: [u8; 16] = entropy.bytes();
         let kem = KemSecret::new(entropy);
         let kem_key = Some(KemKey(crypto::kem_public(&kem)));
-        let mut r = Replica::blank(space_id(&sign_key, &nonce), ReplicaId(entropy.bytes()), sign, boxk, Some(kem));
+        let dsa = Secret(entropy.bytes());
+        let dsa_key = Some(DsaKey(crypto::dsa_public(&dsa)));
+        let space = space_id(&sign_key, &nonce, dsa_key.as_ref());
+        let mut r = Replica::blank(space, ReplicaId(entropy.bytes()), sign, boxk, Some(kem), Some(dsa));
         r.author(
             OpBody::Genesis {
                 sign_key,
@@ -500,6 +535,7 @@ impl Replica {
                 name: person.into(),
                 device: device.into(),
                 kem_key,
+                dsa_key,
             },
             now,
         );
@@ -534,13 +570,14 @@ impl Replica {
                 // to gain its own, if every member's app can read it. One
                 // without is running an older app, and is not given a
                 // space it could not read on that account.
-                if self.kem.is_none() && invite.kem_key.is_some() && self.hybrid_ok() {
-                    self.rotate_box_key(now, entropy);
+                if invite.kem_key.is_some() && self.lacks_second_keys() && self.hybrid_ok() {
+                    self.gain_second_keys(now, entropy);
                 }
                 // Its longer key goes in only if every member's app can
                 // read an op that carries one; otherwise the newcomer
                 // announces it itself once they can (SPEC.md §7.9).
                 let kem_key = invite.kem_key.filter(|_| self.hybrid_ok());
+                let dsa_hash = invite.dsa_hash.filter(|_| self.hybrid_ok());
                 self.author(
                     OpBody::AddReplica {
                         replica: invite.replica,
@@ -550,6 +587,7 @@ impl Replica {
                         name: invite.person.clone(),
                         device: invite.device.clone(),
                         kem_key,
+                        dsa_hash,
                     },
                     now,
                 );
@@ -606,6 +644,30 @@ impl Replica {
         self.forget_old_box_keys();
     }
 
+    /// Whether this replica has yet to gain the ML-KEM half of its box key
+    /// or to announce its ML-DSA signing key.
+    pub(crate) fn lacks_second_keys(&self) -> bool {
+        self.kem.is_none() || !self.signs_both()
+    }
+
+    /// Whether this replica's ML-DSA key is announced, and so in use.
+    pub fn signs_both(&self) -> bool {
+        self.dsa.is_some() && self.state.replicas.get(&self.me).is_some_and(|info| info.dsa_key.is_some())
+    }
+
+    /// Announce this replica's ML-DSA key, and give its box key an ML-KEM
+    /// half, whichever of the two it lacks. Only when every member's app
+    /// can read the ops that say so.
+    pub(crate) fn gain_second_keys(&mut self, now: u64, entropy: &mut impl Entropy) {
+        if !self.signs_both() {
+            let seed = self.dsa.get_or_insert_with(|| Secret(entropy.bytes())).clone();
+            self.author(OpBody::SetSignKey { dsa_key: DsaKey(crypto::dsa_public(&seed)) }, now);
+        }
+        if self.kem.is_none() {
+            self.rotate_box_key(now, entropy);
+        }
+    }
+
     /// Whether an op carrying an ML-KEM key can be read by every member:
     /// either the space already holds one, or no member's app is older
     /// than this level.
@@ -658,6 +720,7 @@ impl Replica {
             sign_key: self.sign_key,
             person: person.to_string(),
             device: device.to_string(),
+            dsa_hash: self.dsa_key(self.me).map(|key| KeyHash(crypto::sha256(&[&key.0]))),
         }
     }
     pub fn space(&self) -> SpaceId {
@@ -690,6 +753,22 @@ impl Replica {
     }
 
     /// Signing and box public keys of anyone ever admitted.
+    /// A replica's announced ML-DSA key, and the seq of its own from which
+    /// its second signature is required.
+    pub(crate) fn dsa_key(&self, r: ReplicaId) -> Option<DsaKey> {
+        self.state.replicas.get(&r).and_then(|info| info.dsa_key)
+    }
+
+    /// Whether a replica was let in under the hash of an ML-DSA key it has
+    /// yet to show.
+    pub(crate) fn dsa_owed(&self, r: ReplicaId) -> bool {
+        self.state.replicas.get(&r).is_some_and(|info| info.dsa_hash.is_some() && info.dsa_key.is_none())
+    }
+
+    pub(crate) fn dsa_from(&self, r: ReplicaId) -> u64 {
+        self.state.replicas.get(&r).map_or(0, |info| info.dsa_from)
+    }
+
     /// Where to seal a key for a replica: both halves of its box key.
     pub(crate) fn box_of(&self, r: ReplicaId) -> Option<(PublicKey, Option<KemKey>)> {
         self.state.replicas.get(&r).map(|info| (info.box_key, info.kem_key))
@@ -753,9 +832,18 @@ impl Replica {
         let op = Op { replica: me, seq: self.level(me) + 1, lamport: self.lamport, wall: now, body };
         let bytes = to_cbor(&op);
         let sig = crypto::sign(&self.sign, OP_DOMAIN, &[&self.space.0, &bytes]);
+        // The second signature, on an op that decides membership, from
+        // the op that brings this replica's ML-DSA key onwards.
+        let brings = matches!(op.body, OpBody::Genesis { dsa_key: Some(_), .. } | OpBody::SetSignKey { .. });
+        let dsa_sig = match &self.dsa {
+            Some(dsa) if State::is_membership(&op) && (brings || self.signs_both()) => {
+                Some(Blob(crypto::dsa_sign(dsa, OP_DOMAIN, &[&self.space.0, &bytes])))
+            }
+            _ => None,
+        };
         self.state.apply(&op);
         let ops = self.log.entry(me).or_default();
-        ops.push(Entry { op, signed: SignedOp { bytes: Blob(bytes), sig: Signature(sig) } });
+        ops.push(Entry { op, signed: SignedOp { bytes: Blob(bytes), sig: Signature(sig), dsa_sig } });
         &ops.last().expect("just pushed").op
     }
 
@@ -912,7 +1000,11 @@ impl Replica {
         base: &BTreeMap<ReplicaId, Mark>,
     ) -> Result<Vec<&'a SignedOp>, ReceiveError> {
         // An op's author may be admitted by another op in the same list.
+        // Each author's are taken in the order it made them, so that the
+        // op announcing its ML-DSA key is met before those signed with it.
         let mut todo = certs;
+        let place = |signed: &&SignedOp| from_cbor::<Op>(&signed.bytes.0).map(|op| (op.replica, op.seq));
+        todo.sort_by_key(place);
         loop {
             let mut left = Vec::new();
             for &signed in &todo {
@@ -936,6 +1028,7 @@ impl Replica {
                 crypto::verify(&key.0, OP_DOMAIN, &[&self.space.0, &signed.bytes.0], &signed.sig.0)
                     .map_err(|_| ReceiveError::BadSignature { replica: op.replica, seq: op.seq })?;
                 self.check_admission(&op)?;
+                self.check_second_signature(&op, signed)?;
                 self.lamport = self.lamport.max(op.lamport);
                 self.state.apply(&op);
                 self.certs.insert(id, Entry { op, signed: signed.clone() });
@@ -1103,8 +1196,13 @@ impl Replica {
     /// they would have been had the removal been known first.
     fn drop_unadmitted(&mut self) {
         let me = self.me;
+        // Content counts as well as ops: a snapshot brings the content of
+        // everyone its sender accepts, and this replica may know that one
+        // of them was let in by someone who no longer had the right.
+        let mut held = self.authors();
+        held.extend(self.state.turned_away());
         let out: Vec<ReplicaId> =
-            self.authors().into_iter().filter(|r| *r != me && !self.state.replicas.contains_key(r)).collect();
+            held.into_iter().filter(|r| *r != me && !self.state.replicas.contains_key(r)).collect();
         if out.is_empty() {
             return;
         }
@@ -1138,8 +1236,8 @@ impl Replica {
         }
         // The founder's first op vouches for itself through the space id.
         match &op.body {
-            OpBody::Genesis { sign_key, nonce, .. }
-                if op.seq == 1 && space_id(sign_key, nonce) == self.space =>
+            OpBody::Genesis { sign_key, nonce, dsa_key, .. }
+                if op.seq == 1 && space_id(sign_key, nonce, dsa_key.as_ref()) == self.space =>
             {
                 Some(*sign_key)
             }
@@ -1206,6 +1304,7 @@ impl Replica {
             return Err(bad);
         }
         self.check_admission(op)?;
+        self.check_second_signature(op, &entry.signed)?;
         self.lamport = self.lamport.max(op.lamport);
         self.state.apply(op);
         self.log.entry(op.replica).or_default().push(entry);
@@ -1214,8 +1313,8 @@ impl Replica {
 
     fn check_admission(&self, op: &Op) -> Result<(), ReceiveError> {
         // Only the founder's first op may be a founding op.
-        if let OpBody::Genesis { sign_key, nonce, .. } = &op.body {
-            if op.seq != 1 || space_id(sign_key, nonce) != self.space {
+        if let OpBody::Genesis { sign_key, nonce, dsa_key, .. } = &op.body {
+            if op.seq != 1 || space_id(sign_key, nonce, dsa_key.as_ref()) != self.space {
                 return Err(ReceiveError::BadOp { replica: op.replica, seq: op.seq });
             }
         }
@@ -1231,6 +1330,52 @@ impl Replica {
             }
         }
         Ok(())
+    }
+
+    /// The ML-DSA signature on an op that decides membership
+    /// (SPEC.md §7.9). Called as the op is about to be applied, with the
+    /// author's earlier ops already in.
+    ///
+    /// - The founder's first op, when it carries an ML-DSA key, and any
+    ///   `SetSignKey`, are signed with the key they carry.
+    /// - A device let in under the hash of a key must announce that key
+    ///   before anything else, and its `SetSignKey` must match.
+    /// - A device from before may announce a key once. From that op on its
+    ///   ops are held to it; the ones before stand on Ed25519 as they did.
+    fn check_second_signature(&self, op: &Op, signed: &SignedOp) -> Result<(), ReceiveError> {
+        let bad = ReceiveError::BadSignature { replica: op.replica, seq: op.seq };
+        let held = self.state.replicas.get(&op.replica);
+        if !State::is_membership(op) {
+            // A device let in under the hash of a key says nothing at all
+            // until it has shown the key.
+            let silent = held.is_some_and(|info| info.dsa_hash.is_some() && info.dsa_key.is_none());
+            return if silent { Err(bad) } else { Ok(()) };
+        }
+        let key = match &op.body {
+            OpBody::Genesis { dsa_key, .. } => *dsa_key,
+            OpBody::SetSignKey { dsa_key } => {
+                match held.map(|info| (info.dsa_key, info.dsa_hash)) {
+                    // Announced already: only the same key again.
+                    Some((Some(known), _)) if known != *dsa_key => return Err(bad),
+                    Some((None, Some(hash))) if hash.0 != crypto::sha256(&[&dsa_key.0]) => return Err(bad),
+                    _ => {}
+                }
+                Some(*dsa_key)
+            }
+            _ => match held {
+                Some(info) => match (info.dsa_key, info.dsa_hash) {
+                    (Some(key), _) if op.seq >= info.dsa_from => Some(key),
+                    (Some(_), _) => None,
+                    // Bound to a key it has not yet shown.
+                    (None, Some(_)) => return Err(bad),
+                    (None, None) => None,
+                },
+                None => None,
+            },
+        };
+        let Some(key) = key else { return Ok(()) };
+        let sig = signed.dsa_sig.as_ref().ok_or(bad.clone())?;
+        crypto::dsa_verify(&key.0, OP_DOMAIN, &[&self.space.0, &signed.bytes.0], &sig.0).map_err(|_| bad)
     }
 
     // ---- status ----------------------------------------------------------
@@ -1260,11 +1405,17 @@ impl Replica {
     }
 
     /// Whether every key that passes between the members of this space is
-    /// sealed both ways (SPEC.md §7.9): every device's box key has its
-    /// ML-KEM half, this one's included. `None` where there is nobody to
+    /// sealed both ways, and every file signed both ways (SPEC.md §7.9):
+    /// every device's box key has its ML-KEM half and every device has
+    /// announced its ML-DSA key, this one included. `None` where there is nobody to
     /// pass a key to.
     pub fn sealed_both_ways(&self) -> Option<bool> {
-        (!self.peers().is_empty()).then(|| self.has_kem() && self.weak_peers().is_empty())
+        // A device let in under the hash of its key is held to that key
+        // from the start, though the key itself comes with its first file.
+        let signing =
+            |r: &ReplicaId| self.state.replicas.get(r).is_some_and(|info| info.dsa_key.is_some() || info.dsa_hash.is_some());
+        (!self.peers().is_empty())
+            .then(|| self.has_kem() && self.weak_peers().is_empty() && self.signs_both() && self.peers().iter().all(signing))
     }
 
     pub fn status(&self) -> Vec<PeerStatus> {
@@ -1307,6 +1458,7 @@ impl Replica {
             sign: self.sign.clone(),
             boxk: self.boxk.clone(),
             kem: self.kem.clone(),
+            dsa: self.dsa.clone(),
             old_box: self.old_box.clone(),
             base: self.base.clone(),
             state: self.state.clone(),
@@ -1331,7 +1483,7 @@ impl Replica {
         if saved.version != 3 {
             return None;
         }
-        let mut r = Replica::blank(saved.space, saved.me, saved.sign, saved.boxk, saved.kem);
+        let mut r = Replica::blank(saved.space, saved.me, saved.sign, saved.boxk, saved.kem, saved.dsa);
         r.old_box = saved.old_box;
         r.base = saved.base;
         r.state = saved.state;

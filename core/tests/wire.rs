@@ -198,7 +198,12 @@ fn newcomer_reaches_members_it_has_not_met() {
     w.bob.open(&unaware).unwrap();
 
     let mut tablet = join(&mut w.bob, "Bob", "tablet", 20, &mut w.e);
-    assert_eq!(tablet.state(), w.bob.state(), "the welcome carried everything");
+    assert_eq!(
+        tablet.state().items().collect::<Vec<_>>(),
+        w.bob.state().items().collect::<Vec<_>>(),
+        "the welcome carried everything"
+    );
+    assert_eq!(tablet.peers(), std::collections::BTreeSet::from([w.bob.id(), w.bet.id()]));
 
     // The welcome also passed on where her key chain had got to, so the
     // tablet can open a bundle she made without knowing it existed.

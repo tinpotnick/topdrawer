@@ -1,7 +1,8 @@
 //! Cryptographic building blocks (SPEC.md §7). Nothing here knows about ops
 //! or bundles.
 //!
-//! - Ed25519 signatures, with a domain label mixed into every message.
+//! - Ed25519 signatures, with a domain label mixed into every message, and
+//!   ML-DSA-65 signatures beside them where SPEC.md §7.9 asks for both.
 //! - A one-way key chain (the ratchet).
 //! - XChaCha20-Poly1305 for bundle bodies.
 //! - A sealed box (ephemeral X25519 + XChaCha20-Poly1305) for handing a chain
@@ -88,6 +89,45 @@ pub fn sign(secret: &Secret, domain: &str, parts: &[&[u8]]) -> [u8; 64] {
 pub fn verify(public: &[u8; 32], domain: &str, parts: &[&[u8]], sig: &[u8; 64]) -> Result<(), CryptoError> {
     let key = VerifyingKey::from_bytes(public).map_err(|_| CryptoError)?;
     key.verify_strict(&framed(domain, parts), &Signature::from_bytes(sig)).map_err(|_| CryptoError)
+}
+
+// ---- the second signature: ML-DSA-65 (SPEC.md §7.9) ----------------------
+//
+// The private key is kept as the 32-byte seed it is made from (FIPS 204),
+// so it is a `Secret` like the Ed25519 one. Signing is the standard's
+// deterministic form: the same key and message give the same signature,
+// and no randomness is needed at the time.
+
+/// The size of an ML-DSA-65 public key.
+pub const DSA_PUBLIC: usize = 1952;
+/// The size of an ML-DSA-65 signature.
+pub const DSA_SIGNATURE: usize = 3309;
+
+fn dsa_private(secret: &Secret) -> ml_dsa::SigningKey<ml_dsa::MlDsa65> {
+    let mut seed = ml_dsa::Seed::from(secret.0);
+    let key = ml_dsa::SigningKey::from_seed(&seed);
+    seed.zeroize();
+    key
+}
+
+pub fn dsa_public(secret: &Secret) -> [u8; DSA_PUBLIC] {
+    dsa_private(secret).expanded_key().verifying_key().encode().into()
+}
+
+/// Sign as [`sign`] does, with ML-DSA-65.
+pub fn dsa_sign(secret: &Secret, domain: &str, parts: &[&[u8]]) -> Vec<u8> {
+    let signature = dsa_private(secret)
+        .expanded_key()
+        .sign_deterministic(&framed(domain, parts), b"")
+        .expect("an empty context is within the limit");
+    signature.encode().to_vec()
+}
+
+pub fn dsa_verify(public: &[u8; DSA_PUBLIC], domain: &str, parts: &[&[u8]], sig: &[u8]) -> Result<(), CryptoError> {
+    let encoded: [u8; DSA_SIGNATURE] = sig.try_into().map_err(|_| CryptoError)?;
+    let signature = ml_dsa::Signature::<ml_dsa::MlDsa65>::decode(&encoded.into()).ok_or(CryptoError)?;
+    let key = ml_dsa::VerifyingKey::<ml_dsa::MlDsa65>::decode(&(*public).into());
+    if key.verify_with_context(&framed(domain, parts), b"", &signature) { Ok(()) } else { Err(CryptoError) }
 }
 
 // ---- hashing and key derivation -----------------------------------------
@@ -420,6 +460,25 @@ mod tests {
         assert!(verify(&pk, "b", &[b"hello", b"world"], &sig).is_err());
         assert!(verify(&pk, "a", &[b"hellow", b"orld"], &sig).is_err());
         assert!(verify(&sign_public(&Secret([8; 32])), "a", &[b"hello", b"world"], &sig).is_err());
+    }
+
+    #[test]
+    fn the_second_signature_binds_domain_and_split() {
+        let sk = Secret([7; 32]);
+        let pk = dsa_public(&sk);
+        let sig = dsa_sign(&sk, "a", &[b"hello", b"world"]);
+        assert_eq!((pk.len(), sig.len()), (DSA_PUBLIC, DSA_SIGNATURE));
+        assert!(dsa_verify(&pk, "a", &[b"hello", b"world"], &sig).is_ok());
+        assert!(dsa_verify(&pk, "b", &[b"hello", b"world"], &sig).is_err());
+        assert!(dsa_verify(&pk, "a", &[b"hellow", b"orld"], &sig).is_err());
+        assert!(dsa_verify(&dsa_public(&Secret([8; 32])), "a", &[b"hello", b"world"], &sig).is_err());
+        assert!(dsa_verify(&pk, "a", &[b"hello", b"world"], &sig[1..]).is_err());
+        let mut bad = sig.clone();
+        bad[100] ^= 1;
+        assert!(dsa_verify(&pk, "a", &[b"hello", b"world"], &bad).is_err());
+        // The same seed gives the same key, and the same signature.
+        assert_eq!(pk, dsa_public(&Secret([7; 32])));
+        assert_eq!(sig, dsa_sign(&sk, "a", &[b"hello", b"world"]));
     }
 
     #[test]

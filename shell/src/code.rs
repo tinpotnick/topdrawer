@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(read_qr(side, side + 1, &luma), None);
     }
 
-    /// A joining code holds an ML-KEM key and is about 125 squares across.
+    /// A joining code holds an ML-KEM key and is about 129 squares across.
     /// It has to be read from what a phone camera gives: here three dots
     /// of picture to each square, which is a code filling under half the
     /// width of an ordinary camera picture.

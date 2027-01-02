@@ -445,16 +445,20 @@ is one that would refuse such a file.
 
 The files that go between the devices in a space are locked in two
 separate ways, built on different mathematics. Someone would have to break
-both to read one. The second was added in January 2027, after reports that
-the kind of lock Top Drawer had relied on might be weaker than thought.
+both to read one. In the same way each file is signed twice, so that
+someone would have to break both to pass off a file as coming from one of
+your devices, or to let a device into the space or put one out. The
+second of each was added in January 2027, after reports that the kind Top
+Drawer had relied on might be weaker than thought.
 
 **People and devices** says which a space has:
 
-- **Locked in two separate ways.** Nothing to do.
-- **Locked in one way for now.** Some device in the space has not yet
+- **Locked and signed in two separate ways.** Nothing to do.
+- **Locked and signed in one way for now.** Some device in the space has not yet
   updated Top Drawer, or has not sent a file since it did. Update Top
   Drawer on every device, then pass files each way once or twice as you
-  normally would. The second lock is added by itself.
+  normally would. The second lock and the second signature are added by
+  themselves.
 
 A space you start now has both from the beginning. A device with an older
 Top Drawer cannot read the new joining code: update it first.
@@ -602,8 +606,16 @@ address in your browser.
 - The files you pass to other people are encrypted. Only the devices in that
   space can open them, so it is safe to send them by ordinary message or
   email. Once every device in a space has an up-to-date Top Drawer, the
-  keys that open them pass between the devices under two separate locks
-  (see "Two locks on the files you pass").
+  keys that open them pass between the devices under two separate locks,
+  and each file is signed in two separate ways to show which device made
+  it (see "Two locks on the files you pass").
+- Who is in a space is protected the same way: letting a device in, or
+  removing one, is signed twice by the device that did it.
+- A single change inside a file (an edit to an item, say) is marked with
+  one signature, not two. Nobody outside the space can use that. Someone
+  inside it, if that one signature were ever broken, could make a change
+  look as if another person in the space had made it. They could already
+  read and change everything there.
 - The codes shown when a device joins hold nothing secret. Someone who
   photographs one cannot read anything with it.
 - The Android app has no permission to use the internet at all.
@@ -731,10 +743,6 @@ address in your browser.
 
 ## Not built yet
 
-- A second kind of signature. Files are locked two ways, but the check of
-  *who in the space* made a change still rests on one. Someone outside
-  the space cannot use that; someone inside it, if that one were broken,
-  could pass a change off as another person's.
 - Scanning the code on the emergency sheet; for now the words are typed.
 - Putting several scanned pages into one file; each page is a picture of
   its own.

@@ -82,9 +82,16 @@ fn welcome_opens_only_for_the_invited_device_and_the_scanned_member() {
     }
 
     let mut joined = bet.accept(&bob.card(), &welcome).unwrap();
-    assert_eq!(joined.state(), bob.state());
-    assert_eq!(joined.have(), bob.have());
     assert!(joined.is_member());
+    // It holds all he holds, and one thing of its own: the announcement
+    // of its second signing key, which he gets with its first file.
+    assert_eq!(joined.state().items().collect::<Vec<_>>(), bob.state().items().collect::<Vec<_>>());
+    assert_eq!(joined.have().get(bob.id()), bob.have().get(bob.id()));
+    assert_eq!(joined.have().get(joined.id()), 1);
+    assert!(joined.signs_both());
+    let mut bob_later = bob.clone();
+    bob_later.open(&joined.clone().seal(None, 4, &mut e)).unwrap();
+    assert_eq!(joined.state(), bob_later.state());
     // A welcome is not a bundle, and a bundle is not a welcome.
     assert_eq!(joined.open(&welcome), Err(ReceiveError::NotABundle));
     let bundle = bob.seal(None, 4, &mut e);

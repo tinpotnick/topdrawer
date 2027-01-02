@@ -13,7 +13,9 @@
 //! keys        per entry: recipient 16, length 2, sealed chain key
 //!             (to X25519 alone, or to X25519 and ML-KEM-768 together:
 //!             §7.9; the recipient's key says which)
-//! body        XChaCha20-Poly1305 over: signature 64, DEFLATE(CBOR(Bundle))
+//! body        XChaCha20-Poly1305 over: signature 64, DEFLATE(CBOR(Bundle)),
+//!             and, from a sender with an ML-DSA key, its ML-DSA-65
+//!             signature 3309 over the same as the first (§7.9)
 //! ```
 //!
 //! Everything before the body is authenticated as associated data and is
@@ -29,8 +31,13 @@
 //! recipient   16  the joining device
 //! body        sealed to the one-time pairing key (and the ML-KEM key in
 //!             the invite, when it has one), with the header bound in:
-//!             signature 64, DEFLATE(CBOR(Welcome))
+//!             signature 64, DEFLATE(CBOR(Welcome)), and the member's
+//!             ML-DSA-65 signature 3309 when it has such a key
 //! ```
+//!
+//! The second signature comes after the compressed part so that an app
+//! from before it, which stops reading where the compressed part ends,
+//! still gets as far as seeing what level the file needs (§6.1).
 
 use crate::crypto::{self, BoxPublic, BoxSecret, Entropy, Secret};
 use crate::replica::{from_cbor, to_cbor, Chain};
@@ -292,10 +299,14 @@ impl Replica {
         let worn = self.sending.as_ref().is_some_and(|c| {
             c.counter >= REKEY_BUNDLES || now.saturating_sub(c.started) >= REKEY_MS
         });
-        // Once every member's app can read it, this replica's box key
-        // gains its ML-KEM half (SPEC.md §7.9).
-        let gain = self.kem.is_none() && self.hybrid_ok();
-        if worn || gain {
+        // Once every member's app can read them, this replica gains its
+        // second keys (SPEC.md §7.9).
+        let gain = self.lacks_second_keys() && self.hybrid_ok();
+        if gain {
+            // Announces the ML-DSA key and gives the box key its second half.
+            self.gain_second_keys(now, entropy);
+        }
+        if worn {
             // The periodic change replaces the box key too, so a key sealed
             // to the old one stops being recoverable from this device.
             self.rotate_box_key(now, entropy);
@@ -363,9 +374,10 @@ impl Replica {
         bundle.wants = live.iter().filter(|id| !blobs.has(id)).copied().collect();
         let body = to_cbor(&bundle);
         let sig = crypto::sign(&self.sign, BUNDLE_DOMAIN, &[&header, &body]);
-        let mut plain = Vec::with_capacity(64 + body.len() / 2);
+        let mut plain = Vec::with_capacity(64 + body.len() / 2 + crypto::DSA_SIGNATURE);
         plain.extend_from_slice(&sig);
         plain.extend_from_slice(&miniz_oxide::deflate::compress_to_vec(&body, 6));
+        plain.extend_from_slice(&self.second_signature(BUNDLE_DOMAIN, &header, &body));
 
         let mut out = header;
         let cipher = crypto::encrypt(&crypto::bundle_key(&chain.key), &nonce, &out, &plain);
@@ -380,6 +392,15 @@ impl Replica {
             pq: chain.pq && strong,
         });
         out
+    }
+
+    /// This replica's ML-DSA signature over a file's header and contents,
+    /// once its key is announced; nothing before.
+    fn second_signature(&self, domain: &str, header: &[u8], body: &[u8]) -> Vec<u8> {
+        match &self.dsa {
+            Some(dsa) if self.signs_both() => crypto::dsa_sign(dsa, domain, &[header, body]),
+            _ => Vec::new(),
+        }
     }
 
     /// Abandon the current sending chain and start a new one. The next
@@ -407,11 +428,14 @@ impl Replica {
         if h.sender == me {
             return Err(OwnBundle);
         }
+        // Opened on a copy: a signature can only be checked once what the
+        // file carries has shown which key it should be under, and a file
+        // that then fails must leave nothing behind.
+        let mut trial = self.clone();
         let Some((sign_key, _)) = self.keys(h.sender) else {
-            // Not heard of. Its file is looked at on a copy, and kept only
-            // if what it carries shows the sender was let in and the file
-            // is signed with the key it was let in under.
-            let mut trial = self.clone();
+            // Not heard of. Its file is kept only if what it carries shows
+            // the sender was let in and the file is signed with the key it
+            // was let in under.
             let receipt = trial.open_parsed(&h, None, blobs).map_err(|e| if matches!(e, Newer(_)) { e } else { UnknownSender(h.sender) })?;
             *self = trial;
             return Ok(receipt);
@@ -419,7 +443,11 @@ impl Replica {
         // Whatever goes wrong with a removed device's bundle, that it was
         // removed is the reason worth giving.
         let removed = self.sender_key(h.sender).is_err();
-        self.open_parsed(&h, Some(sign_key), blobs).map_err(|e| if removed && !matches!(e, Newer(_)) { Removed(h.sender) } else { e })
+        let receipt = trial
+            .open_parsed(&h, Some(sign_key), blobs)
+            .map_err(|e| if removed && !matches!(e, Newer(_)) { Removed(h.sender) } else { e })?;
+        *self = trial;
+        Ok(receipt)
     }
 
     /// `sign_key` is the sender's, when this replica knows the sender. With
@@ -466,6 +494,8 @@ impl Replica {
             return Err(Forged);
         }
         let sig: [u8; 64] = plain[..64].try_into().expect("length checked");
+        // Anything after the compressed part is the second signature, and
+        // is passed over here.
         let body = miniz_oxide::inflate::decompress_to_vec_with_limit(&plain[64..], MAX_BODY).map_err(|_| Forged)?;
         if let Some(key) = sign_key {
             crypto::verify(&key.0, BUNDLE_DOMAIN, &[h.raw, &body], &sig).map_err(|_| Forged)?;
@@ -474,11 +504,36 @@ impl Replica {
         if bundle.sender != h.sender {
             return Err(Forged);
         }
+        // The second signature (SPEC.md §7.9). A sender known to have an
+        // ML-DSA key must have signed with it, unless the file was made
+        // before it had one: such a file is older than what is held.
+        let second = |r: &Replica| -> Result<(), ReceiveError> {
+            let Some(key) = r.dsa_key(h.sender) else { return Ok(()) };
+            if bundle.have.get(h.sender) < r.dsa_from(h.sender) {
+                return Err(Superseded(h.sender));
+            }
+            let at = plain.len().checked_sub(crypto::DSA_SIGNATURE).filter(|&at| at >= 64).ok_or(Forged)?;
+            crypto::dsa_verify(&key.0, BUNDLE_DOMAIN, &[h.raw, &body], &plain[at..]).map_err(|_| Forged)
+        };
+        let known_before = self.dsa_key(h.sender).is_some();
+        if known_before {
+            second(self)?;
+        }
 
         let mut receipt = self.receive(&bundle)?;
         if sign_key.is_none() {
             let key = self.sender_key(h.sender)?;
             crypto::verify(&key.0, BUNDLE_DOMAIN, &[h.raw, &body], &sig).map_err(|_| Forged)?;
+        }
+        if self.dsa_owed(h.sender) {
+            // Let in under the hash of a key, and this file of its does
+            // not show the key: not the device's own work.
+            return Err(Forged);
+        }
+        if !known_before && bundle.have.get(h.sender) >= self.dsa_from(h.sender) {
+            // This file is where the sender's ML-DSA key was learned, so
+            // it is held to it. The caller is working on a copy.
+            second(self)?;
         }
         // Only now, with everything verified and merged, move along the chain.
         self.receiving.insert(
@@ -532,9 +587,10 @@ impl Replica {
         let have = self.have();
         self.known.entry(invite.replica).or_default().vector.merge(&have);
         let sig = crypto::sign(&self.sign, WELCOME_DOMAIN, &[&header, &body]);
-        let mut plain = Vec::with_capacity(64 + body.len() / 2);
+        let mut plain = Vec::with_capacity(64 + body.len() / 2 + crypto::DSA_SIGNATURE);
         plain.extend_from_slice(&sig);
         plain.extend_from_slice(&miniz_oxide::deflate::compress_to_vec(&body, 6));
+        plain.extend_from_slice(&self.second_signature(WELCOME_DOMAIN, &header, &body));
         let mut out = header;
         // An invite with a degenerate pairing key gets a welcome nobody can open.
         let sealed = crypto::seal(invite.pairing_box(), &out, &plain, entropy).unwrap_or_default();
@@ -577,7 +633,8 @@ impl Joining {
         }
 
         let me = self.invite.replica;
-        let mut r = Replica::blank(member.space, me, self.sign.clone(), self.boxk.clone(), self.kem.clone());
+        let created = bundle.created;
+        let mut r = Replica::blank(member.space, me, self.sign.clone(), self.boxk.clone(), self.kem.clone(), self.dsa.clone());
         let receipt = r.merge(&bundle, true)?;
         // The history must be whole, must show the scanned member as a
         // member under the scanned key, and must show this device admitted.
@@ -596,6 +653,28 @@ impl Joining {
         match r.box_of(me) {
             Some((_, None)) => r.kem = None,
             Some((_, kem)) if kem == self.invite.kem_key => {}
+            _ => return Err(NotAMember),
+        }
+        // The member's second signature, when the code scanned off its
+        // screen said it has an ML-DSA key: the key in the history must be
+        // the one the code named, and must have signed this welcome.
+        if let Some(named) = member.dsa_hash {
+            let key = r.dsa_key(member.replica).ok_or(Forged)?;
+            if crypto::sha256(&[&key.0]) != named.0 {
+                return Err(Forged);
+            }
+            let at = plain.len().checked_sub(crypto::DSA_SIGNATURE).filter(|&at| at >= 64).ok_or(Forged)?;
+            crypto::dsa_verify(&key.0, WELCOME_DOMAIN, &[header, &body], &plain[at..]).map_err(|_| Forged)?;
+        }
+        // This device's own ML-DSA key. If the member bound it to the hash
+        // in the invite, it is announced here and now, before anything
+        // else is made; if not, it waits like the ML-KEM half.
+        let bound = r.state.replicas.get(&me).and_then(|info| info.dsa_hash);
+        match (bound, &self.dsa) {
+            (None, _) => {}
+            (Some(hash), Some(dsa)) if Some(hash) == self.invite.dsa_hash => {
+                r.author(OpBody::SetSignKey { dsa_key: crate::DsaKey(crypto::dsa_public(dsa)) }, created);
+            }
             _ => return Err(NotAMember),
         }
         let peers = r.peers();
@@ -679,7 +758,7 @@ mod tests {
         let sign_key = crate::PublicKey(crypto::sign_public(&sign));
         let nonce: [u8; 16] = e.bytes();
         let space = SpaceId(crypto::sha256(&[b"topdrawer/v1/space\0", &sign_key.0, &nonce])[..16].try_into().unwrap());
-        let mut r = Replica::blank(space, ReplicaId(e.bytes()), sign, boxk.clone(), None);
+        let mut r = Replica::blank(space, ReplicaId(e.bytes()), sign, boxk.clone(), None, None);
         r.author(
             OpBody::Genesis {
                 sign_key,
@@ -689,6 +768,7 @@ mod tests {
                 name: "Bob".into(),
                 device: "phone".into(),
                 kem_key: None,
+                dsa_key: None,
             },
             1,
         );
@@ -700,7 +780,9 @@ mod tests {
     fn old_joining(person: &str, device: &str, e: &mut Rng) -> Joining {
         let mut j = Joining::new(person, device, e);
         j.kem = None;
+        j.dsa = None;
         j.invite.kem_key = None;
+        j.invite.dsa_hash = None;
         assert!(j.invite().to_text().starts_with("tdjoin:1:"));
         j
     }
@@ -711,6 +793,191 @@ mod tests {
     }
     const X_ONLY: usize = 32 + 24 + 32 + 16;
     const BOTH: usize = X_ONLY + 1088;
+
+    // ---- the second signature (SPEC.md §7.9) ------------------------------
+
+    fn pair_of_new(e: &mut Rng) -> (Replica, Replica) {
+        let mut bob = Replica::found("Bob", "phone", 1, e);
+        let joining = Joining::new("Bobbette", "phone", e);
+        let welcome = bob.admit(joining.invite(), None, 2, e).unwrap();
+        let mut bet = joining.accept(&bob.card(), &welcome).unwrap();
+        bob.open(&bet.seal(None, 3, e)).unwrap();
+        bet.open(&bob.seal(None, 3, e)).unwrap();
+        (bob, bet)
+    }
+
+    /// Someone who has worked out a member's Ed25519 key, and holds
+    /// everything else that member holds, still cannot make a file of
+    /// theirs: it needs the other signature too.
+    #[test]
+    fn a_file_needs_its_second_signature() {
+        let mut e = Rng(0x0dd_ba11_5eed_0011);
+        let (bob, mut bet) = pair_of_new(&mut e);
+        assert!(bob.signs_both() && bet.signs_both());
+        assert_eq!(bet.sealed_both_ways(), Some(true));
+
+        // Everything of Bob's but his ML-DSA key.
+        let mut thief = bob.clone();
+        thief.dsa = Some(Secret(e.bytes()));
+        thief.set_field(ItemId([1; 16]), "a", Value::Text("not from Bob".into()), 4);
+        let before = bet.save();
+        assert_eq!(bet.open(&thief.seal(None, 4, &mut e)), Err(ReceiveError::Forged));
+        // Nor with no second signature at all.
+        let mut thief = bob.clone();
+        thief.dsa = None;
+        thief.set_field(ItemId([1; 16]), "a", Value::Text("not from Bob".into()), 4);
+        assert_eq!(bet.open(&thief.seal(None, 4, &mut e)), Err(ReceiveError::Forged));
+        assert_eq!(bet.save(), before, "a refused file leaves nothing behind");
+
+        // Bob's own still opens.
+        let mut bob = bob;
+        bob.set_field(ItemId([1; 16]), "a", Value::Text("from Bob".into()), 5);
+        bet.open(&bob.seal(None, 5, &mut e)).unwrap();
+    }
+
+    /// The same for what decides who is a member, however it arrives:
+    /// here passed on inside another member's honest file.
+    #[test]
+    fn a_change_of_members_needs_its_second_signature() {
+        let mut e = Rng(0x0dd_ba11_5eed_0012);
+        let (mut bob, mut bet) = pair_of_new(&mut e);
+        let joining = Joining::new("Bob", "tablet", &mut e);
+        let welcome = bob.admit(joining.invite(), None, 4, &mut e).unwrap();
+        let mut tab = joining.accept(&bob.card(), &welcome).unwrap();
+        bet.open(&bob.seal(None, 5, &mut e)).unwrap();
+        bob.open(&tab.seal(None, 5, &mut e)).unwrap();
+
+        // With Bob's Ed25519 key, but not his ML-DSA key, someone makes
+        // "his" op removing Bobbette, and lets a device of their own in.
+        for wrong in [Some(Secret(e.bytes())), None] {
+            let mut thief = bob.clone();
+            thief.dsa = wrong;
+            thief.remove(bet.id(), 6).unwrap();
+            let forged = thief.bundle(None, 6);
+            let mut relay = tab.bundle(None, 6);
+            relay.ops = forged.ops.clone();
+            let before = bet.save();
+            assert!(matches!(bet.clone().receive(&relay), Err(ReceiveError::BadSignature { .. })));
+            assert!(matches!(tab.clone().receive(&forged), Err(ReceiveError::BadSignature { .. })));
+            assert_eq!(bet.save(), before);
+        }
+        let mut thief = bob.clone();
+        thief.dsa = Some(Secret(e.bytes()));
+        let own = Joining::new("Mallory", "pc", &mut e);
+        thief.admit(own.invite(), None, 7, &mut e).unwrap();
+        assert!(matches!(tab.clone().receive(&thief.bundle(None, 7)), Err(ReceiveError::BadSignature { .. })));
+
+        // Bob's own removal is taken.
+        bob.remove(tab.id(), 8).unwrap();
+        bet.open(&bob.seal(None, 8, &mut e)).unwrap();
+        assert_eq!(bet.peers(), vec![bob.id()].into_iter().collect());
+    }
+
+    /// A device's ML-DSA key is fixed by the code it showed when it was
+    /// let in. It cannot announce another, nor be given another by
+    /// someone holding its Ed25519 key.
+    #[test]
+    fn a_second_signing_key_cannot_be_swapped() {
+        let mut e = Rng(0x0dd_ba11_5eed_0013);
+        let (bob, bet) = pair_of_new(&mut e);
+        let held = bob.dsa_key(bet.id()).unwrap();
+
+        let mut thief = bet.clone();
+        let seed = Secret(e.bytes());
+        thief.dsa = Some(seed.clone());
+        thief.author(OpBody::SetSignKey { dsa_key: crate::DsaKey(crypto::dsa_public(&seed)) }, 4);
+        assert!(matches!(bob.clone().receive(&thief.bundle(None, 4)), Err(ReceiveError::BadSignature { .. })));
+        assert_eq!(bob.dsa_key(bet.id()), Some(held));
+
+        // A device that came in without one (an app from before) may
+        // announce one once, and not again.
+        let mut e = Rng(0x0dd_ba11_5eed_0014);
+        let mut bob = old_founder(&mut e);
+        let joining = old_joining("Bobbette", "phone", &mut e);
+        let welcome = bob.admit(joining.invite(), None, 2, &mut e).unwrap();
+        let mut bet = joining.accept(&bob.card(), &welcome).unwrap();
+        for now in 3..7 {
+            bet.open(&bob.seal(None, now, &mut e)).unwrap();
+            bob.open(&bet.seal(None, now, &mut e)).unwrap();
+        }
+        assert!(bob.signs_both() && bet.signs_both());
+        let held = bob.dsa_key(bet.id()).unwrap();
+        let mut thief = bet.clone();
+        let seed = Secret(e.bytes());
+        thief.dsa = Some(seed.clone());
+        thief.author(OpBody::SetSignKey { dsa_key: crate::DsaKey(crypto::dsa_public(&seed)) }, 8);
+        assert!(matches!(bob.clone().receive(&thief.bundle(None, 8)), Err(ReceiveError::BadSignature { .. })));
+        assert_eq!(bob.dsa_key(bet.id()), Some(held));
+        // What the device did before it had the key still stands, and a
+        // newcomer reading the whole history from the start accepts it.
+        let joining = Joining::new("Bob", "tablet", &mut e);
+        let welcome = bob.admit(joining.invite(), None, 9, &mut e).unwrap();
+        let tab = joining.accept(&bob.card(), &welcome).unwrap();
+        assert_eq!(tab.dsa_key(bet.id()), Some(held));
+        assert!(tab.signs_both());
+    }
+
+    /// A device let in under the hash of its key is held to it from its
+    /// very first file: someone with its Ed25519 key cannot get in ahead
+    /// of the announcement.
+    #[test]
+    fn a_newcomer_is_held_to_the_key_in_its_code_from_its_first_file() {
+        let mut e = Rng(0x0dd_ba11_5eed_0016);
+        let mut bob = Replica::found("Bob", "phone", 1, &mut e);
+        let joining = Joining::new("Bobbette", "phone", &mut e);
+        let welcome = bob.admit(joining.invite(), None, 2, &mut e).unwrap();
+        assert_eq!(bob.sealed_both_ways(), Some(true), "bound by the code, before anything is heard");
+        assert!(bob.dsa_owed(joining.invite().replica));
+
+        // Everything the newcomer holds but its ML-DSA key.
+        let mut weak = joining.clone();
+        weak.dsa = None;
+        assert_eq!(weak.accept(&bob.card(), &welcome).err(), Some(ReceiveError::NotAMember));
+        let bet = joining.accept(&bob.card(), &welcome).unwrap();
+        let mut thief = bet.clone();
+        thief.log.remove(&bet.id());
+        thief.state.forget_author(bet.id());
+        thief.dsa = None;
+        thief.set_field(ItemId([1; 16]), "a", Value::Text("not hers".into()), 3);
+        let before = bob.save();
+        let refused = bob.open(&thief.seal(None, 3, &mut e));
+        assert!(matches!(refused, Err(ReceiveError::BadSignature { .. } | ReceiveError::Forged)), "{refused:?}");
+        assert_eq!(bob.save(), before);
+
+        let mut bet = bet;
+        bob.open(&bet.seal(None, 4, &mut e)).unwrap();
+        assert!(!bob.dsa_owed(bet.id()));
+    }
+
+    /// The welcome is signed both ways by a member that has both keys,
+    /// and the newcomer holds it to the key named in the member's code.
+    #[test]
+    fn a_welcome_needs_its_second_signature() {
+        let mut e = Rng(0x0dd_ba11_5eed_0015);
+        let mut bob = Replica::found("Bob", "phone", 1, &mut e);
+        let card = bob.card();
+        assert!(card.dsa_hash.is_some());
+        assert_eq!(Card::from_text(&card.to_text()).as_ref(), Some(&card));
+
+        let joining = Joining::new("Bobbette", "phone", &mut e);
+        for wrong in [Some(Secret(e.bytes())), None] {
+            let mut thief = bob.clone();
+            thief.dsa = wrong;
+            let welcome = thief.admit(joining.invite(), None, 2, &mut e).unwrap();
+            // Refused at the first thing that lacks it: the op letting
+            // the newcomer in, or else the welcome itself.
+            let refused = joining.accept(&card, &welcome).err();
+            assert!(matches!(refused, Some(ReceiveError::BadSignature { .. } | ReceiveError::Forged)), "{refused:?}");
+        }
+        let welcome = bob.admit(joining.invite(), None, 2, &mut e).unwrap();
+        let bet = joining.accept(&card, &welcome).unwrap();
+        assert!(bet.signs_both());
+        // A card that names no second key (an app from before) asks for
+        // none, and the same welcome still opens.
+        let mut plain = card.clone();
+        plain.dsa_hash = None;
+        assert!(joining.accept(&plain, &welcome).is_ok());
+    }
 
     #[test]
     fn a_new_space_hands_every_key_over_both_ways() {
@@ -808,6 +1075,9 @@ mod tests {
         bob.open(&file).unwrap();
         assert!(bob.weak_peers().is_empty() && bet.weak_peers().is_empty());
         assert_eq!(bob.state, bet.state);
+        // Each has announced its second signing key as well, and says so.
+        assert!(bob.signs_both() && bet.signs_both());
+        assert_eq!((bob.sealed_both_ways(), bet.sealed_both_ways()), (Some(true), Some(true)));
 
         // From here nothing more changes of itself.
         let generations = (bob.sending.as_ref().unwrap().generation, bet.sending.as_ref().unwrap().generation);

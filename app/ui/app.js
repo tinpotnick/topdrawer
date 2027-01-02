@@ -2018,11 +2018,11 @@ async function showMembers({ space }) {
       h('button.icon-btn', { 'aria-label': 'Back', onclick: () => history.back() }, icon('back'))),
     h('h1', null, 'People and devices'),
     h('p.lead', null, `Everyone here sees everything in ${m.name}.`),
-    // How the keys that open the files pass between these devices
-    // (SPEC.md §7.9). Nothing is said for a space on this device only.
+    // How the keys that open the files pass between these devices, and
+    // how the files are signed (SPEC.md §7.9). Nothing is said for a space on this device only.
     m.both_locks !== null && h('p.soft.small.locks', null, m.both_locks
-      ? 'Files between these devices are locked in two separate ways. Both would have to be broken to read one.'
-      : 'Files between these devices are locked in one way for now. A second is added by itself once every device here has an up-to-date Top Drawer and files have passed each way.'),
+      ? 'Files between these devices are locked and signed in two separate ways. Both would have to be broken to read one or to fake one.'
+      : 'Files between these devices are locked and signed in one way for now. A second is added by itself once every device here has an up-to-date Top Drawer and files have passed each way.'),
     m.people.map((p) => h('section.section', null,
       h('h2', null, p.you ? `${p.name} (you)` : p.name),
       h('div.card', null, p.devices.map((d) => h('div.row', null, glyph('device'),
